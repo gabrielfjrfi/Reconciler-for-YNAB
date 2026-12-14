@@ -150,7 +150,7 @@ private struct UpTokenStep: View {
             } header: {
                 Text("Up")
             } footer: {
-                Text("Your token is stored only in this iPhone's Keychain and is read-only in Up.")
+                Text("Your token is stored only in this iPhone's Keychain. Reconciler only reads from Up.")
             }
             .appCardRows()
 

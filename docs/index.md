@@ -11,13 +11,14 @@ with one account in your YNAB plan, shows what is missing or different, and
 lets you add the missing ones after you review them.
 
 - Your Up token and YNAB sign-in stay in the iOS Keychain on your phone.
-- The app talks only to Up and YNAB. There is no server of ours in between.
+- The app talks only to Up and YNAB, plus a small sign-in relay that keeps
+  you signed in to YNAB. It stores nothing; see the privacy policy.
 - You can try it with built-in sample data before connecting anything.
 
 ## Links
 
 - [Privacy policy](privacy)
-- [Support and feedback](https://github.com/gabrielfjrfi/Reconciler-for-YNAB/issues)
+- [Support](support)
 - [Source code](https://github.com/gabrielfjrfi/Reconciler-for-YNAB)
 
 ---

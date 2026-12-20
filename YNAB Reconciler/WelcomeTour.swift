@@ -125,12 +125,12 @@ private struct WelcomeTourPageView: View {
     private var content: some View {
         switch page {
         case .welcome:
-            Text("For Up Bank customers who keep their YNAB plan up to date by hand.")
-            Text("**Compares.** It reads your Up transactions and the YNAB account you enter them into.")
+            Text("Made for Up Bank customers who enter their spending into YNAB by hand.")
+            Text("Reconciler checks your Up account against YNAB, so you can see what you've missed.")
         case .findsGaps:
-            Text("It shows what's missing from YNAB and which amounts differ, and it matches a partner's repayment to the purchase it covers.")
+            Text("Spot anything you forgot to enter, amounts that don't match, and which purchase a partner's repayment was for.")
         case .addsForYou:
-            Text("You pick the categories and payees, and Reconciler adds the approved transactions to YNAB. It never edits or deletes anything that's already there.")
+            Text("Choose a category and payee, tap once, and they're in YNAB. Reconciler only adds new transactions. It never changes or deletes anything already there.")
         case .whatYouNeed:
             WhatYouNeedList()
         }

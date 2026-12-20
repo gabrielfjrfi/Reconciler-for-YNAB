@@ -33,10 +33,14 @@ their own Up token and signing in to their own YNAB.
 - "Try with sample data" for anyone without accounts, including App Review.
 
 ## Non-goals
-To confirm with the owner.
+- Banks other than Up.
+- Editing or deleting transactions already in YNAB.
+- Budgeting advice.
+- Importing files.
 
 ## How I'll know it works
-To confirm with the owner.
+I reconcile every week with the app instead of `ynab_gap.py`, and the App
+Store version is approved.
 
 ## Constraints
 - Up API: personal access tokens only, for personal use; each user pastes

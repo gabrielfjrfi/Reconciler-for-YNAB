@@ -116,11 +116,11 @@ private struct UpTokenStep: View {
                     Text("Up personal access token")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    SecureField("Enter Up API token", text: $token)
+                    SecureField("Enter your free Up API token", text: $token)
                         .textContentType(.password)
                         .accessibilityLabel("Up API token")
                 }
-                Link("How do I get one?", destination: URL(string: "https://api.up.com.au/getting_started")!)
+                Link("Up tokens are free. How do I get one?", destination: URL(string: "https://api.up.com.au/getting_started")!)
             } header: {
                 Text("Up")
             } footer: {

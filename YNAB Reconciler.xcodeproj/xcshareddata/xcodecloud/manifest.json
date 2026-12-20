@@ -1,0 +1,9 @@
+{
+  "id" : "261e380b-8617-4e4a-9739-f4fa83a1a590",
+  "targets" : [
+    {
+      "id" : "1f522230-0354-44b1-9c9f-780001af43f4",
+      "name" : "YNAB Reconciler"
+    }
+  ]
+}

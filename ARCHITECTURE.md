@@ -1,7 +1,8 @@
 # iOS architecture
 
-The target shape for the app. Read this before writing code — it exists mainly
-to stop the wrong parts of the reference implementation being ported.
+How the app is built. Read this before writing code. It started as the target
+shape for porting `ynab_gap.py`; the "Layers", "Data flow" and "Testing"
+sections describe the app as it is now (updated 2026-12-20).
 
 ## What this app is
 
@@ -42,22 +43,31 @@ category, edits a payee, and re-pairs a shortlist — nothing else.
 ## Layers
 
 ```
-TransactionKit        pure Swift, no UIKit, no networking, no I/O
-  Money               integer cents
-  UpTransaction, YnabTransaction, Reconciliation
-  Reconciler          the six passes from SPEC.md
-  SplitScorer         bands, evidence classes, ties
+TransactionKit/ (Swift package)
+  TransactionKit      pure Swift, no UIKit, no networking, no I/O
+    Money             integer cents
+    Models, Reconciliation   the six passes from SPEC.md, split scoring
+    YNABPayloadBuilder       create-transaction requests
+  Networking          URLSession, behind protocols so tests can fake it
+    UpClient          pagination, de-dup by id
+    YNABClient        transactions, categories, payees, create
+    Credentials       Keychain
+    ResponseCache     last good responses on disk
+  ReconcileReport     command-line tool behind scripts/report.sh
 
-Networking            URLSession, behind protocols so tests can fake it
-  UpClient            pagination, de-dup by id
-  YnabClient          transactions, categories, payees, create
-  Credentials         Keychain
-
-App                   SwiftUI
-  ReconcileView       the four action groups
-  SplitPickerView     the ranked shortlist
-  ReviewSheet         confirm before sending
-  SettingsView        tokens, plan and account ids, parameters
+YNAB Reconciler/ (app, SwiftUI)
+  ReconcileViewModel  state, refresh, send; launch arguments for fake data
+  ReconcileView       the action groups and the "Ready" card
+  RowDetailView, SplitPickerView   one row; the ranked shortlist
+  ReviewSheet         confirm before sending (Face ID / passcode)
+  SetupView           guided setup: Up token, YNAB sign-in, plan and accounts
+  SettingsView, AboutView
+  YNABAuthenticator, YNABTokenRelay, OAuthConfig
+                      YNAB sign-in (authorization code + PKCE) through the
+                      relay in relay/, which holds the client secret
+  PushedLog           duplicate protection, Application Support
+  SampleData, PreviewData, Fake*   sample mode and Debug fixtures
+  AppTheme            shared colours and background
 ```
 
 `TransactionKit` is the part that must be right, and the only part with golden
@@ -65,8 +75,9 @@ tests. Keep it free of everything else so those tests stay fast and total.
 
 ## Data flow
 
-1. Settings hold tokens in Keychain and ids in `UserDefaults` (ids are not
-   secret).
+1. The Up token and the YNAB renewal token are in the Keychain; plan and
+   account ids in `UserDefaults` (ids are not secret). YNAB access tokens
+   are renewed through the relay.
 2. A refresh fetches Up (paginated) and YNAB concurrently, plus categories and
    payees, and caches the last successful responses to disk.
 3. `Reconciler` turns the two arrays into a `Reconciliation` value — pure, and
@@ -126,8 +137,8 @@ Both tokens live in the Keychain, with an accessibility of
 credentials and should not migrate to a new device via backup.
 
 Never log a token, never put one in an error message, never write one to the
-cached responses on disk. Consider protecting the app itself behind
-`LocalAuthentication`.
+cached responses on disk. Sending to YNAB asks for Face ID or the passcode
+(`LocalAuthentication`).
 
 Cached API responses contain the user's full transaction history. Store them in
 Application Support with file protection, not in Documents, and exclude them
@@ -145,6 +156,10 @@ decoding, pagination across a synthetic `links.next`, and de-duplication.
 The UI needs no golden tests, but the balance identity should be asserted in
 the view model after every reconcile, because it catches a whole class of
 mistake for one line of code.
+
+App tests (Swift Testing) are in `YNAB ReconcilerTests/` and run through
+`scripts/test.sh` on the iPhone 18 Pro simulator. They load data from the app
+bundle (`SampleData/`), never from repo paths.
 
 ## Deliberately out of scope for v1
 

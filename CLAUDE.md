@@ -1,12 +1,75 @@
 # YNAB Reconciler — instructions for coding agents
 
 An iPhone app (SwiftUI) that reconciles Up Bank transactions against a
-hand-maintained YNAB account. The reconciliation engine is the Swift package in
-`TransactionKit/`; `SPEC.md` is its contract and `ARCHITECTURE.md` describes
-the app's shape.
+hand-maintained YNAB account. Its home-screen name is "Reconciler" and its
+App Store name "Reconciler for YNAB".
 
-**All work is driven by plans.** Before changing anything, read
+What to build is in `PRODUCT.md` (why and for whom) and `ROADMAP.md`
+(milestones). How it's built is in `ARCHITECTURE.md`. The reconciliation
+engine is the Swift package in `TransactionKit/`; `SPEC.md` is its contract
+(the six passes), and `API.md` describes the Up and YNAB APIs it uses. There
+is no `SCREENS.md` or `DESIGN.md`: plans list the screen states they touch,
+and the shared look is in `YNAB Reconciler/AppTheme.swift`.
+
+**All work is driven by plans** (full or lite). Before changing anything, read
 [`plans/README.md`](plans/README.md) and follow its rules: implement only the
 plan you were given, never modify `TransactionKit/` unless the plan says so,
-verify with the build and tests, never commit or push, and write your report to
-`plans/NNN-name.response.md` as well as in the chat.
+verify with the build, tests and simulator checks, never commit or push, and
+write your report to `plans/NNN-name.response.md` as well as in the chat.
+Use Xcode's MCP tools (`mcp__xcode__*`) for building and previews when you
+have them; `plans/README.md` ("Tools on the Mac") says how.
+
+## Always
+- SwiftUI; iPhone only, iOS 27.0+. New and changed code must be safe under
+  Swift 6 strict concurrency, although the app target is still in Swift 5
+  language mode (switching it is its own plan).
+- Tokens and keys go in the Keychain
+  (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`), never in UserDefaults,
+  files, logs or error messages. Up and YNAB tokens are bank and budget
+  credentials.
+- The view layer never decides what a transaction is worth: amounts and
+  dates come from the engine's model, derived from Up.
+- Debug-only behaviour (fake data, forced failures) sits behind launch
+  arguments such as `-FixtureData` and `#if DEBUG`, never in Release.
+- User-facing text is plain English and sentence case. The app has no String
+  Catalog yet; when a plan adds one (`Localizable.xcstrings`), new strings go
+  through it.
+- Accessibility is part of done: system fonts with Dynamic Type, semantic
+  colours that work in Dark Mode, an accessibility label on every control
+  without visible text, nothing that only works by colour, and layouts that
+  hold at the largest accessibility text size.
+- Stored data has a schema version. A change to a stored model (settings,
+  the pushed log, cached responses) ships with a migration and a test that
+  loads data in the previous format.
+- Before starting, check `git status`: if anything is left over that the plan
+  didn't create, stop and say so.
+- Show your work: post a short numbered list of the plan's steps at the
+  start, then one line per finished step ("✓ 3/7 Settings screen — next:
+  tests"). Start long runs in the background and check their log every
+  15–60 s, posting one line per check; never a fixed sleep of minutes.
+- App tests run only through `scripts/test.sh` (or `xcodebuild` with an
+  explicit simulator destination), never on a device. Tiers: while working,
+  build once and run only the suites you touch; the whole unit plan when the
+  plan says it is a milestone's last. Engine tests run with
+  `swift test --package-path TransactionKit`.
+- Tests never read repo files through `#filePath` or absolute paths: Xcode
+  Cloud runs them without the source. Test data goes in the test bundle as
+  resources (the engine's `TestResources/`, the app's `SampleData/`).
+
+## Never
+- Commit, push, add, stash, reset, create or switch branches (the only git
+  writes are `scripts/mac-git.sh` commands the coordinator gives you), or
+  change signing, bundle IDs or entitlements unless the plan says so.
+- Use Xcode's `RunAllTests` or `RunSomeTests`: they run on whatever
+  destination is active, which can be the owner's phone.
+- Change `MARKETING_VERSION` or `CURRENT_PROJECT_VERSION` unless the plan
+  says so; only the coordinator decides build numbers.
+- Add a third-party dependency (including analytics or crash-reporting SDKs)
+  unless the plan says so.
+- Edit `plans/*.md` other than your own response file, or edit `Fixtures/`,
+  `TestResources/` or any `*expected.json` to make tests pass.
+- Edit `PRODUCT.md`, `ROADMAP.md`, `SPEC.md`, `RELEASE.md` or `CHANGELOG.md`
+  unless the plan says so.
+- Read `.env` or anything under `reports/` (real transaction data), or write
+  tokens, IDs from `.env` or real transaction data into code, plans,
+  responses, screenshots or logs.

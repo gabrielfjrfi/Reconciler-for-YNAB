@@ -19,3 +19,9 @@ build/
 
 # Local engine reports (contain real transactions)
 reports/
+
+# Claude Code per-user settings
+.claude/settings.local.json
+
+# Bundles and commit messages for scripts/mac-git.sh
+.sync/

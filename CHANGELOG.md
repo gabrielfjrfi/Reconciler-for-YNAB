@@ -1,0 +1,39 @@
+# Changelog
+
+User-facing changes, newest first. The coordinator adds a line under
+*Unreleased* when it merges a plan that changes what the user sees. At
+release, the section is renamed to the version and becomes the App Store
+"What's new" text. Plan numbers are in brackets.
+
+## Unreleased
+
+## 1.0 (in App Review; TestFlight builds 1-4)
+
+### Build 4
+- An "Enter your half" repayment with no purchase selected can be tapped to
+  choose the purchase yourself, or to say it is not a split. [015]
+- A shared cost whose names agree and whose date is closer now wins over a
+  direct match further away. [016]
+
+### Build 3
+- iOS names the app "Reconciler" everywhere, including the YNAB sign-in
+  prompt. The Up token caption now says the app only reads from Up. [013]
+
+### Build 2
+- You stay signed in to YNAB: the app renews its access by itself. [009]
+- When a partner repays the whole of a bill already in YNAB, one "Correct the
+  amount" row sets the YNAB entry to 0.00. [010]
+- Refresh failures and the YNAB sign-in prompt show on the main screen,
+  whether or not results are on screen. [011, 011b]
+- Links point to the renamed repository and website; memos say "Added by
+  Reconciler for YNAB". [012]
+
+### Build 1
+- Sign in with YNAB instead of pasting a token. [005]
+- Guided setup: check the Up token, then pick the YNAB plan and accounts from
+  lists. [006]
+- "Try with sample data" explores the whole app without an Up or YNAB
+  account; nothing is sent. [007, 008]
+- The start date is the 1st of the current month on every launch, shown on
+  the main screen. [001, 001b, 001c, 003]
+- About screen, privacy manifest, iPhone only. [004]

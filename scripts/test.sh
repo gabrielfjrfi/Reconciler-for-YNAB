@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Builds and runs the app's tests on one named simulator, never a device
+# (CLAUDE.md). Always use this script (or xcodebuild with an explicit
+# simulator destination), never Xcode's RunAllTests/RunSomeTests, which use
+# whatever destination is active, including the owner's phone.
+#
+#   scripts/test.sh build                  build-for-testing (the scheme's default tests)
+#   scripts/test.sh Suite1 Suite2 …        test-without-building, one -only-testing per name
+#   scripts/test.sh --plan <Full> …        the same on another test plan (build it with `--plan <Full> build` first)
+#   scripts/test.sh --plan <Full>          the whole of that plan, no -only-testing
+#
+# A name without "/" goes to the unit test target, or to the UI test target
+# when it ends in "UITests"; a name with "/" is used as it is
+# (Target/Suite/test()). The output goes to a log file whose path is printed
+# first; the summary lines follow at the end. The shell on the Mac is zsh:
+# call this script rather than building xcodebuild argument strings by hand.
+set -euo pipefail
+
+# Filled in for this app by the template migration.
+PROJECT="YNAB Reconciler.xcodeproj"   # or -workspace: change PROJECT_FLAG too
+PROJECT_FLAG="-project"
+SCHEME="YNAB Reconciler"
+UNIT_TARGET="YNAB ReconcilerTests"
+UI_TARGET="YNAB ReconcilerUITests"   # no UI test target yet
+SIMULATOR="iPhone 18 Pro"   # the same one every plan uses
+
+cd "$(git rev-parse --show-toplevel)"
+case "$PROJECT$SCHEME$UNIT_TARGET$SIMULATOR" in *"<"*) echo "test.sh: fill in the names at the top of this script" >&2; exit 2 ;; esac
+
+plan=""   # empty: the scheme's own test settings (no .xctestplan needed)
+if [[ "${1:-}" == "--plan" ]]; then
+    plan="${2:?--plan needs a test plan name}"
+    shift 2
+fi
+
+common=(
+    "$PROJECT_FLAG" "$PROJECT"
+    -scheme "$SCHEME"
+    -destination "platform=iOS Simulator,name=$SIMULATOR"
+)
+
+[[ -z "$plan" ]] || common+=(-testPlan "$plan")
+
+if [[ "${1:-}" == "build" ]]; then
+    action=(build-for-testing)
+    label="build"
+else
+    action=(test-without-building)
+    for name in "$@"; do
+        if [[ "$name" == */* ]]; then
+            action+=("-only-testing:$name")
+        elif [[ "$name" == *UITests ]]; then
+            action+=("-only-testing:$UI_TARGET/$name")
+        else
+            action+=("-only-testing:$UNIT_TARGET/$name")
+        fi
+    done
+    if [[ $# -eq 0 ]]; then label="all"; elif [[ $# -eq 1 ]]; then label="${1//\//-}"; else label="$#-suites"; fi
+fi
+
+logs="${TMPDIR:-/tmp}/$SCHEME-tests"
+mkdir -p "$logs"
+log="$logs/$(date +%Y%m%d-%H%M%S)-${plan:-default}-$label.log"
+echo "log: $log"
+echo "destination: $SIMULATOR simulator, test plan ${plan:-(scheme default)}"
+
+status=0
+xcodebuild "${action[@]}" "${common[@]}" > "$log" 2>&1 || status=$?
+
+# Swift Testing's and XCTest's totals (empty "Executed 0 tests" lines left
+# out), or the build's result.
+grep -E "Test run with|Executed [0-9]+ tests?|\*\* (BUILD|TEST)[A-Z -]* (SUCCEEDED|FAILED) \*\*|\.swift:[0-9]+:[0-9]+: error:" "$log" | grep -v "Executed 0 tests" | tail -5 || true
+echo "exit: $status"
+exit "$status"

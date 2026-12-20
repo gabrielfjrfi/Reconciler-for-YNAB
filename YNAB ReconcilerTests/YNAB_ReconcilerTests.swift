@@ -1535,3 +1535,75 @@ struct SignInPromptTests {
         #expect(!model.showsYNABSignInPrompt)
     }
 }
+
+/// Choosing the purchase for a repayment with nothing selected (plan 015).
+@MainActor
+struct UnmatchedRepaymentTests {
+    private let tiedDepositID = "d24d7cf8-08dd-5091-9498-793708427e2d"
+    private let unbandedDepositID = "c32921fc-1d56-5346-9002-a12960b96770"
+
+    private func edgeModel() throws -> ReconcileViewModel {
+        let model = ReconcileViewModel.sampleMode()
+        try model.installEdgeFixtures()
+        return model
+    }
+
+    private func rows(_ group: ActionGroup.ID, in model: ReconcileViewModel) -> [ActionRow] {
+        model.actionGroups.first { $0.id == group }?.rows ?? []
+    }
+
+    @Test func tiedBlockAsksToChooseOneOfTwo() throws {
+        let model = try edgeModel()
+        let row = try #require(rows(.share, in: model).first { $0.id == tiedDepositID })
+        #expect(row.kind == .share)
+        #expect(!row.isSendable)
+        #expect(row.balanceEffectCents == 2500)
+        #expect(row.detail == "Two purchases fit equally. Choose one.")
+    }
+
+    @Test func unbandedBlockAsksToChooseThePurchase() throws {
+        let model = try edgeModel()
+        let block = try #require(model.splitBlock(depositID: unbandedDepositID))
+        #expect(block.chosenPurchaseID == nil)
+        #expect(!block.tied)
+        let row = try #require(rows(.share, in: model).first { $0.id == unbandedDepositID })
+        #expect(!row.isSendable)
+        #expect(row.detail == "Choose the purchase it repays")
+    }
+
+    @Test func choosingACandidateMakesTheRowSendable() throws {
+        let model = try edgeModel()
+        let block = try #require(model.splitBlock(depositID: tiedDepositID))
+        let jointBest = block.candidates.filter(\.jointBest)
+        #expect(jointBest.count == 2)
+        let candidate = try #require(jointBest.last)
+        let purchase = try #require(model.transaction(upID: candidate.purchaseID))
+
+        model.selectCandidate(depositID: tiedDepositID, purchaseID: candidate.purchaseID)
+
+        let row = try #require(rows(.share, in: model).first { $0.id == tiedDepositID })
+        #expect(row.isSendable)
+        #expect(row.title == purchase.description)
+        // The candidate's share is a size; the row's balance effect is an outflow.
+        #expect(row.balanceEffectCents == -candidate.yourShareCents)
+        #expect(model.splitBlock(depositID: tiedDepositID)?.chosenPurchaseID == candidate.purchaseID)
+        #expect(model.reconciliation?.totals.identityHolds == true)
+        #expect(model.balanceWarning == nil)
+    }
+
+    @Test func notASplitReturnsBothAsSeparateRows() throws {
+        let model = try edgeModel()
+        let block = try #require(model.splitBlock(depositID: tiedDepositID))
+        let candidateIDs = Set(block.candidates.map(\.purchaseID))
+
+        model.rejectSplit(depositID: tiedDepositID)
+
+        #expect(!rows(.share, in: model).contains { $0.id == tiedDepositID })
+        let addIDs = Set(rows(.add, in: model).map(\.id))
+        #expect(addIDs.contains(tiedDepositID))
+        // Both joint-best purchases are unclaimed, so both return as separate rows.
+        #expect(candidateIDs.isSubset(of: addIDs))
+        #expect(model.reconciliation?.totals.identityHolds == true)
+        #expect(model.balanceWarning == nil)
+    }
+}

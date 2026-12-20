@@ -702,12 +702,15 @@ private struct ActionRowContainer<Destination: View>: View {
     let row: ActionRow
     let model: ReconcileViewModel
     @ViewBuilder let destination: () -> Destination
+    @State private var isChoosingPurchase = false
 
     var body: some View {
         let locked = model.isLocked(row)
         let categoryRequired = row.isSendable && model.draft(for: row).categoryID == nil
         // Corrections and queries can't be sent, but their detail screen explains what to do in YNAB.
         let readOnlyDetail = row.kind == .amend || row.kind == .query
+        // A repayment with no purchase chosen opens the split picker directly.
+        let purchaseRequired = row.kind == .share && !row.isSendable
 
         HStack(alignment: .top, spacing: 12) {
             if row.isSendable && !locked {
@@ -724,6 +727,17 @@ private struct ActionRowContainer<Destination: View>: View {
                 }
                 .accessibilityLabel("View details for \(row.title)")
                 .accessibilityHint("Opens transaction details")
+            } else if purchaseRequired {
+                Button {
+                    isChoosingPurchase = true
+                } label: {
+                    ActionRowLabel(row: row, status: .purchaseRequired)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Choose the purchase for \(row.title)")
+                .accessibilityHint("Opens the ranked purchases this repayment could belong to")
             } else {
                 ActionRowLabel(row: row, status: .none)
             }
@@ -749,8 +763,40 @@ private struct ActionRowContainer<Destination: View>: View {
                         destination: destination
                     )
                 }
+            } else if purchaseRequired {
+                HStack(spacing: 0) {
+                    Divider()
+                    PurchaseSelectionChevron(title: row.title) {
+                        isChoosingPurchase = true
+                    }
+                }
             }
         }
+        .sheet(isPresented: $isChoosingPurchase) {
+            SplitPickerView(model: model, depositID: row.id)
+        }
+    }
+}
+
+/// The orange chevron on a repayment with no purchase chosen; laid out like `CategorySelectionLink`.
+private struct PurchaseSelectionChevron: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.right")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(minWidth: 52, maxWidth: 52, minHeight: 44, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .clipped()
+        .accessibilityLabel("Choose the purchase for \(title)")
+        .accessibilityHint("Opens the ranked purchases this repayment could belong to")
     }
 }
 
@@ -857,6 +903,7 @@ private struct ActionRowLabel: View {
     enum Status {
         case none
         case categoryRequired
+        case purchaseRequired
         case sent
     }
 
@@ -893,6 +940,11 @@ private struct ActionRowLabel: View {
                     EmptyView()
                 case .categoryRequired:
                     Text("Category required")
+                        .font(.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(.orange)
+                case .purchaseRequired:
+                    Text("Purchase required")
                         .font(.caption)
                         .fontWeight(.medium)
                         .foregroundStyle(.orange)

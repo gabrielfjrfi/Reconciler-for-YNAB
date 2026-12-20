@@ -1508,8 +1508,10 @@ final class ReconcileViewModel {
         let detail: String
         if chosen != nil {
             detail = "Paired with repayment from \(deposit.description)"
+        } else if block.tied {
+            detail = "Two purchases fit equally. Choose one."
         } else {
-            detail = "Needs a purchase selection"
+            detail = "Choose the purchase it repays"
         }
         return ActionRow(
             id: block.depositID,

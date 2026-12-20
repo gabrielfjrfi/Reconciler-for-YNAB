@@ -1795,3 +1795,18 @@ struct UnmatchedRepaymentTests {
         #expect(model.balanceWarning == nil)
     }
 }
+
+@MainActor
+struct WelcomeTourTests {
+    @Test func pagesAreInOrder() {
+        #expect(WelcomeTourPage.allCases == [.welcome, .findsGaps, .addsForYou, .whatYouNeed])
+    }
+
+    @Test func nextStopsAtLastPage() {
+        #expect(WelcomeTourPage.welcome.next == .findsGaps)
+        #expect(WelcomeTourPage.findsGaps.next == .addsForYou)
+        #expect(WelcomeTourPage.addsForYou.next == .whatYouNeed)
+        #expect(WelcomeTourPage.whatYouNeed.next == nil)
+        #expect(WelcomeTourPage.allCases.filter(\.isLast) == [.whatYouNeed])
+    }
+}

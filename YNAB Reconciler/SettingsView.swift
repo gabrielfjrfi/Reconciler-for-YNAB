@@ -82,7 +82,7 @@ struct SettingsView: View {
                                 Text("Up API token")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                SecureField("Enter Up API token", text: $model.upToken)
+                                SecureField("Enter your free Up API token", text: $model.upToken)
                                     .textContentType(.password)
                                     .focused($focusedField, equals: .upToken)
                                     .accessibilityLabel("Up API token")

@@ -1536,6 +1536,194 @@ struct SignInPromptTests {
     }
 }
 
+/// The App Review token and its demo Up data (plan 014).
+@MainActor
+struct ReviewDemoTests {
+    private final class MemoryCredentialStore: CredentialStore, @unchecked Sendable {
+        private var values: [Credential: String] = [:]
+
+        func save(_ value: String, for credential: Credential) throws {
+            values[credential] = value
+        }
+
+        func value(for credential: Credential) throws -> String? {
+            values[credential]
+        }
+
+        func remove(_ credential: Credential) throws {
+            values[credential] = nil
+        }
+    }
+
+    /// Fails every request, so any network call shows up as an error.
+    private struct FailingTransport: HTTPTransport {
+        func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            throw URLError(.notConnectedToInternet)
+        }
+    }
+
+    /// Answers YNAB with an empty plan (zero balance, no transactions, categories or payees)
+    /// and fails anything else, including every Up request. Records the hosts asked for.
+    private final class EmptyYNABTransport: HTTPTransport, @unchecked Sendable {
+        private let lock = NSLock()
+        private var hosts: [String] = []
+
+        var requestedHosts: [String] {
+            lock.withLock { hosts }
+        }
+
+        func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            guard let url = request.url else { throw URLError(.badURL) }
+            let host = url.host() ?? ""
+            lock.withLock { hosts.append(host) }
+            guard host == "api.ynab.com" else { throw URLError(.notConnectedToInternet) }
+            let path = url.path()
+            let body: String
+            if path.hasSuffix("/transactions") {
+                body = #"{"data":{"transactions":[]}}"#
+            } else if path.hasSuffix("/categories") {
+                body = #"{"data":{"category_groups":[]}}"#
+            } else if path.hasSuffix("/payees") {
+                body = #"{"data":{"payees":[]}}"#
+            } else {
+                body = #"{"data":{"account":{"balance":0}}}"#
+            }
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(body.utf8), response)
+        }
+    }
+
+    private let suiteName = "ReviewDemoTests-\(UUID().uuidString)"
+
+    private var defaults: UserDefaults {
+        UserDefaults(suiteName: suiteName)!
+    }
+
+    private func makeModel(
+        credentials: MemoryCredentialStore = MemoryCredentialStore(),
+        transport: any HTTPTransport
+    ) -> ReconcileViewModel {
+        ReconcileViewModel(
+            defaults: defaults,
+            credentials: credentials,
+            pushedLogStorage: MemoryPushedLogStorage(),
+            transport: transport,
+            confirmOwner: { true }
+        )
+    }
+
+    private var today: LocalDate {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        return try! LocalDate(year: parts.year!, month: parts.month!, day: parts.day!)
+    }
+
+    private var firstOfMonth: LocalDate {
+        try! LocalDate(year: today.year, month: today.month, day: 1)
+    }
+
+    @Test func recognisesOnlyTheReviewToken() {
+        #expect(ReviewDemo.isReviewToken("reconciler-app-review-demo"))
+        #expect(ReviewDemo.isReviewToken("  reconciler-app-review-demo  "))
+        #expect(ReviewDemo.isReviewToken("reconciler-app-review-demo\n"))
+        #expect(!ReviewDemo.isReviewToken(""))
+        #expect(!ReviewDemo.isReviewToken("Reconciler-App-Review-Demo"))
+        #expect(!ReviewDemo.isReviewToken("up:yeah:abc"))
+    }
+
+    @Test func demoRowsFallFromFirstOfMonthToTodayWithStableIDs() async throws {
+        let client = ReviewUpClient()
+        let first = try await client.fetchTransactions(
+            since: firstOfMonth, timeZone: .current, accountID: nil, progress: nil
+        )
+        let second = try await client.fetchTransactions(
+            since: firstOfMonth, timeZone: .current, accountID: "anything", progress: nil
+        )
+
+        #expect(first.count == 8)
+        #expect(first.allSatisfy { $0.date >= firstOfMonth && $0.date <= today })
+        #expect(first.allSatisfy { $0.status == "SETTLED" })
+        #expect(first.map(\.id) == (1...8).map { "review-up-\($0)" })
+        #expect(first.map(\.id) == second.map(\.id))
+        #expect(first.map(\.money.cents) == [-6_420, -450, -680, -1_200, -3_895, -12_900, -2_740, 250_000])
+    }
+
+    @Test func demoRowsAreAllTodayWhenSinceIsToday() async throws {
+        let progress = ProgressBox()
+        let rows = try await ReviewUpClient().fetchTransactions(
+            since: today, timeZone: .current, accountID: nil
+        ) { value in
+            await progress.record(value)
+        }
+
+        #expect(rows.count == 8)
+        #expect(rows.allSatisfy { $0.date == today })
+        #expect(await progress.values == [UpFetchProgress(pagesFetched: 1, transactionsFetched: 8)])
+    }
+
+    @Test func demoAccountIsSpendingWithFixedBalance() async throws {
+        let client = ReviewUpClient()
+        let accounts = try await client.fetchAccounts()
+        #expect(accounts == [
+            UpAccountSummary(id: "review-spending", displayName: "Spending", accountType: "TRANSACTIONAL", balanceCents: 123_456)
+        ])
+        #expect(try await client.fetchBalanceCents(accountID: nil) == 123_456)
+    }
+
+    // Criterion 1: no Up network call is made for the review token.
+    @Test func reviewTokenPassesSetupWithoutNetwork() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = MemoryCredentialStore()
+        let model = makeModel(credentials: credentials, transport: FailingTransport())
+
+        try await model.verifyAndSaveUpToken(" reconciler-app-review-demo\n")
+
+        #expect(model.isUsingReviewDemo)
+        #expect(model.upToken == ReviewDemo.upToken)
+        #expect(try credentials.value(for: .upToken) == ReviewDemo.upToken)
+    }
+
+    // Criterion 3: any other token still goes to the real Up client.
+    @Test func otherTokensStillCallUp() async {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = makeModel(transport: FailingTransport())
+
+        await #expect(throws: SetupError.self) {
+            try await model.verifyAndSaveUpToken("up:yeah:abc")
+        }
+        #expect(!model.isUsingReviewDemo)
+        #expect(model.upToken.isEmpty)
+    }
+
+    // Criterion 2: a refresh with the review token shows the 8 demo rows; YNAB stays real.
+    @Test func refreshWithReviewTokenShowsDemoRows() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = MemoryCredentialStore()
+        try credentials.save(ReviewDemo.upToken, for: .upToken)
+        try credentials.save("ynab-placeholder", for: .ynabToken)
+        let transport = EmptyYNABTransport()
+        let model = makeModel(credentials: credentials, transport: transport)
+        model.settings.ynabPlanID = "plan"
+        model.settings.ynabAccountID = "account"
+
+        await model.refresh()
+
+        #expect(model.statusMessage == nil)
+        #expect(model.isUsingReviewDemo)
+        let addRows = model.actionGroups.first { $0.id == .add }?.rows ?? []
+        #expect(Set(addRows.map(\.id)) == Set((1...8).map { "review-up-\($0)" }))
+        #expect(!transport.requestedHosts.isEmpty)
+        #expect(transport.requestedHosts.allSatisfy { $0 == "api.ynab.com" })
+    }
+
+    private actor ProgressBox {
+        private(set) var values: [UpFetchProgress] = []
+
+        func record(_ value: UpFetchProgress) {
+            values.append(value)
+        }
+    }
+}
+
 /// Choosing the purchase for a repayment with nothing selected (plan 015).
 @MainActor
 struct UnmatchedRepaymentTests {

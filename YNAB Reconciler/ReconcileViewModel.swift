@@ -347,6 +347,8 @@ final class ReconcileViewModel {
     private(set) var upAccountName: String?
     /// True for the "Try with sample data" model: bundled fixtures, nothing is ever sent.
     let isSampleMode: Bool
+    /// True when the Up token is the App Review token, so Up data is the built-in demo.
+    var isUsingReviewDemo: Bool { ReviewDemo.isReviewToken(upToken) }
 
     /// The 1st of the month the model last applied automatically.
     private var automaticStartDate: Date
@@ -402,7 +404,11 @@ final class ReconcileViewModel {
         }
         // Setup and the Settings pickers use these; refresh and send build their own clients.
         self.makeUpClient = makeUpClient ?? { token in
-            UpClient(token: token, httpClient: RetryingHTTPClient(transport: transport))
+            // The App Review token uses built-in demo Up data and never calls Up.
+            if ReviewDemo.isReviewToken(token) {
+                return ReviewUpClient()
+            }
+            return UpClient(token: token, httpClient: RetryingHTTPClient(transport: transport))
         }
         self.makeYNABClient = makeYNABClient ?? { token in
             YNABClient(token: token, httpClient: RetryingHTTPClient(transport: transport))
@@ -1380,7 +1386,10 @@ final class ReconcileViewModel {
         try await withOverallTimeout {
             let cache = try DiskResponseCache()
             let httpClient = RetryingHTTPClient(transport: transport)
-            let upClient = UpClient(token: upToken, httpClient: httpClient, cache: cache)
+            // The App Review token swaps in demo Up data; YNAB stays real.
+            let upClient: any UpClientProtocol = ReviewDemo.isReviewToken(upToken)
+                ? ReviewUpClient()
+                : UpClient(token: upToken, httpClient: httpClient, cache: cache)
             let ynabClient = YNABClient(token: ynabToken, httpClient: httpClient, cache: cache)
 
             async let fetchedUpBalance = upClient.fetchBalanceCents(accountID: upAccountID)

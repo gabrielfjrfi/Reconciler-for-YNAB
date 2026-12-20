@@ -14,12 +14,14 @@ Details in project memory, not here.
 - [x] App record created with the final bundle ID and name
       (`com.gabrielfjrfi.YNABreconcile`, "Reconciler for YNAB").
 - [ ] Xcode Cloud pull request workflow running tests (see the template's
-      `SETUP.md`). TestFlight builds come from `scripts/testflight.sh` on the
-      Mac, or an Xcode Cloud Release workflow, never both.
+      `SETUP.md`), with no Release workflow: TestFlight builds come only from
+      `scripts/testflight.sh` on the Mac.
 - [x] Internal TestFlight testing on my own phone for at least a week
       (group "Me", builds 1-4).
-- [ ] * Version (`MARKETING_VERSION`) set for this release (1.0). Build
-      numbers: see "TestFlight builds" in `plans/README.md`.
+- [ ] * Version (`MARKETING_VERSION`) set for this release (1.0); build numbers
+      are the upload time (`scripts/testflight.sh`), never committed. Builds
+      1-4 were archived by hand with committed numbers; from 2026-12-21 every
+      upload goes through the script, never a hand archive or Xcode Cloud.
 
 ## Privacy and legal
 - [x] `PrivacyInfo.xcprivacy` lists every required-reason API used

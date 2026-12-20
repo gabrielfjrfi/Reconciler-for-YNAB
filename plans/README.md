@@ -28,6 +28,10 @@ code looks the way it does stays next to the code.
   merged: its work continues on `plan/014-review-token`, copied from the old
   `wip-014-review-token` branch. Lettered revisions (`011b`) still work as
   before.
+- **TestFlight:** only `scripts/testflight.sh` (chosen 2026-12-21). No hand
+  archives and no Xcode Cloud Release workflow: the script's `YYYYMMDD.HHMM`
+  build numbers would make their lower numbers fail. `CURRENT_PROJECT_VERSION`
+  stays at 4 in the project and is never bumped by a plan again.
 - **Checks:** until an Xcode Cloud pull-request workflow exists, a pull
   request's checks are the agent's verification in its response file.
 

@@ -62,8 +62,8 @@ have them; `plans/README.md` ("Tools on the Mac") says how.
   change signing, bundle IDs or entitlements unless the plan says so.
 - Use Xcode's `RunAllTests` or `RunSomeTests`: they run on whatever
   destination is active, which can be the owner's phone.
-- Change `MARKETING_VERSION` or `CURRENT_PROJECT_VERSION` unless the plan
-  says so; only the coordinator decides build numbers.
+- Change `MARKETING_VERSION` or `CURRENT_PROJECT_VERSION`; build numbers are
+  set at upload (`scripts/testflight.sh`, which only the coordinator runs).
 - Add a third-party dependency (including analytics or crash-reporting SDKs)
   unless the plan says so.
 - Edit `plans/*.md` other than your own response file, or edit `Fixtures/`,

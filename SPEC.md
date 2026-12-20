@@ -56,9 +56,8 @@ different, wrong answers — see §8.
 
 | # | Pass | Consumes |
 |---|------|----------|
-| 1a | Direct match, names agree | one Up + one YNAB |
+| 1a/1s | Direct match or shared cost, names agree; closest date first | one Up + one YNAB, or two Up + one YNAB |
 | 1h | Held-amount corrections | one Up + one YNAB |
-| 1s | Shared costs already in YNAB, names agree | two Up + one YNAB |
 | 1b | Direct match, amount only | one Up + one YNAB |
 | 2 | Merchant reversals | two Up |
 | 3 | Shared costs already in YNAB | two Up + one YNAB |
@@ -81,10 +80,18 @@ Pass 1 runs in stages, and payee text decides only **which stage** a pair
 is tried in — it never rejects a pair, and amount and date rules are
 identical in every stage:
 
-- **1a** claims pairs whose Up description and YNAB payee *look alike*
-  (below).
-- **1h** and **1s** run next (see their own sections).
-- **1b** claims whatever is left on amount and date alone.
+1. **1a/1s**, one claiming stage. Every 1a candidate (a pair whose Up
+   description and YNAB payee *look alike*, below) and every 1s candidate
+   (a pass 3 triple whose purchase description and YNAB payee look alike)
+   is generated from the same pool and claimed together, greedily and
+   one-to-one across all Up and YNAB ids, in order of:
+   1. ascending date gap (1a: `|up.date − ynab.date|`; 1s:
+      `|purchase.date − ynab.date|`)
+   2. pairs (1a) before triples (1s) at equal gap
+   3. then each kind's own tie-breaks (1a: Up date, Up id — below; 1s:
+      evenness, YNAB id, purchase id, deposit id — as pass 3).
+2. **1h** runs on what is left (see its own section).
+3. **1b** claims whatever is left on amount and date alone.
 
 Without this, a YNAB row holding your half of one bill is taken by an
 unrelated purchase of the same amount — a −12.00 coffee claiming the −12.00
@@ -123,7 +130,8 @@ Rank by date gap, YNAB id, Up id; one-to-one. Output is an amount correction
 ### Pass 1s — Shared costs already in YNAB, names agree
 
 Pass 3, restricted to triples whose purchase description and YNAB payee look
-alike. Runs before 1b for the reason given above.
+alike. Claimed together with 1a, closest date first, before 1h and 1b, for
+the reasons given above and in §8 ("Closest date before kind").
 
 Matching is **one-to-one**. A set difference is wrong here: identical amounts
 recur, so each transaction may be consumed by at most one partner.
@@ -438,6 +446,16 @@ that was really your half of a −24.00 snack bar, two days earlier on amount
 alone. The coffee's own half (−6.00) was left as "check this yourself" and both
 repayments were offered to unrelated bills. Running agreeing-name matches and
 agreeing-name shared costs before amount-only matches fixes it (pass 1).
+
+**Closest date before kind.** Two bills at the same merchant a week apart,
+both split with a partner: −25.00 with a +12.50 repayment the same day, and
+−50.00 a week later with a +25.00 repayment two days after it. YNAB held your
+halves, −12.50 and −25.00, each dated on its bill. When agreeing-name direct
+matches ran before agreeing-name shared costs, the first −25.00 bill took the
+second −25.00 row (names agree, same amount, 7 days apart). The −12.50 row
+was left as "check this yourself", the first repayment then asked to "correct"
+the stolen row to −12.50, and the second bill went to a shortlist. Claiming
+1a and 1s together by date gap gives two same-day shared costs (pass 1).
 
 ## 9. Defaults learned from history
 

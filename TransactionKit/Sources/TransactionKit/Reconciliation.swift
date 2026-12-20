@@ -233,37 +233,32 @@ public struct Reconciler: Sendable {
             warnings.append(.noPartnersConfigured)
         }
 
-        // Pass 1 runs in stages. Matches whose names agree go first, then
-        // shared costs already in YNAB whose names agree, and only then pairs
-        // on amount alone. Otherwise a YNAB row holding your half of one bill
-        // is claimed by an unrelated purchase of the same amount (SPEC §3).
+        // Pass 1 runs in stages. Matches and shared costs already in YNAB
+        // whose names agree go first, claimed together closest date first,
+        // then held-amount corrections, and only then pairs on amount alone.
+        // Otherwise a YNAB row holding your half of one bill is claimed by an
+        // unrelated purchase of the same amount, or by a same-merchant bill a
+        // week away (SPEC §3, §8).
         let directProgress = passProgress(.directMatches, number: 1, reporter: progress)
-        let named = try matchDirect(
+        let namedFirst = try matchNamedDirectAndSplits(
             up: up,
             ynab: filteredYNAB,
             tolerance: parameters.tolerance,
-            requireAlikeNames: true,
+            reimbursementWindow: parameters.reimbursementWindow,
             checkCancellation: checkCancellation,
             progress: directProgress
         )
+        let named = namedFirst.direct
+        let namedSplits = namedFirst.splits
         let held = try matchHeldAmounts(
-            up: named.remainingUp,
-            ynab: named.remainingYNAB,
+            up: namedFirst.remainingUp,
+            ynab: namedFirst.remainingYNAB,
             tolerance: parameters.tolerance,
             checkCancellation: checkCancellation
         )
-        let namedSplits = try matchExistingSplits(
+        let direct = try matchDirect(
             up: held.remainingUp,
             ynab: held.remainingYNAB,
-            tolerance: parameters.tolerance,
-            reimbursementWindow: parameters.reimbursementWindow,
-            requireAlikeNames: true,
-            checkCancellation: checkCancellation,
-            progress: directProgress
-        )
-        let direct = try matchDirect(
-            up: namedSplits.remainingUp,
-            ynab: namedSplits.remainingYNAB,
             tolerance: parameters.tolerance,
             requireAlikeNames: false,
             checkCancellation: checkCancellation,
@@ -297,7 +292,7 @@ public struct Reconciler: Sendable {
         // one already in YNAB at the full price: that row needs correcting.
         let upByID = Dictionary(up.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ynabByID = Dictionary(filteredYNAB.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let matchedPairs: [(UpTransaction, YNABTransaction)] = (named.matches + direct.matches).compactMap { match in
+        let matchedPairs: [(UpTransaction, YNABTransaction)] = (named + direct.matches).compactMap { match in
             guard let bank = upByID[match.upID], let budget = ynabByID[match.ynabID] else { return nil }
             return (bank, budget)
         }
@@ -393,9 +388,9 @@ public struct Reconciler: Sendable {
         )
 
         return Reconciliation(
-            matched: (named.matches + direct.matches).sorted { $0.upID < $1.upID },
+            matched: (named + direct.matches).sorted { $0.upID < $1.upID },
             reversals: reversals.matches.sorted { $0.purchaseID < $1.purchaseID },
-            splitsInYNAB: (namedSplits.matches + existing.matches).sorted { $0.ynabID < $1.ynabID },
+            splitsInYNAB: (namedSplits + existing.matches).sorted { $0.ynabID < $1.ynabID },
             repaid: repaid.matches.sorted { $0.purchaseID < $1.purchaseID },
             shareBlocks: shortlisted.blocks.sorted { $0.depositID < $1.depositID },
             amends: corrections.sorted { $0.upID < $1.upID },
@@ -435,6 +430,10 @@ private extension Reconciler {
         let gap: Int
         let up: UpTransaction
         let ynab: YNABTransaction
+
+        var match: DirectMatch {
+            .init(upID: up.id, ynabID: ynab.id, cents: up.money.cents, dayGap: gap)
+        }
     }
 
     func matchDirect(
@@ -445,6 +444,40 @@ private extension Reconciler {
         checkCancellation: () throws -> Void,
         progress: (Int, Int) -> Void
     ) throws -> DirectResult {
+        let candidates = try directCandidates(
+            up: up,
+            ynab: ynab,
+            tolerance: tolerance,
+            requireAlikeNames: requireAlikeNames,
+            checkCancellation: checkCancellation,
+            progress: progress
+        )
+        var usedUp: Set<String> = []
+        var usedYNAB: Set<String> = []
+        var matches: [DirectMatch] = []
+        for candidate in candidates {
+            guard !usedUp.contains(candidate.up.id), !usedYNAB.contains(candidate.ynab.id) else { continue }
+            usedUp.insert(candidate.up.id)
+            usedYNAB.insert(candidate.ynab.id)
+            matches.append(candidate.match)
+        }
+        return DirectResult(
+            matches: matches,
+            remainingUp: up.filter { !usedUp.contains($0.id) },
+            remainingYNAB: ynab.filter { !usedYNAB.contains($0.id) }
+        )
+    }
+
+    /// Every pass 1 pair (same signed amount, within `tolerance` days),
+    /// sorted by date gap, Up date, Up id.
+    func directCandidates(
+        up: [UpTransaction],
+        ynab: [YNABTransaction],
+        tolerance: Int,
+        requireAlikeNames: Bool,
+        checkCancellation: () throws -> Void,
+        progress: (Int, Int) -> Void
+    ) throws -> [DirectCandidate] {
         let ynabByAmount = Dictionary(grouping: ynab, by: { $0.money.cents })
         var candidates: [DirectCandidate] = []
         progress(0, up.count)
@@ -464,23 +497,83 @@ private extension Reconciler {
             if $0.up.date != $1.up.date { return $0.up.date < $1.up.date }
             return $0.up.id < $1.up.id
         }
+        return candidates
+    }
+
+    struct NamedFirstResult {
+        let direct: [DirectMatch]
+        let splits: [ExistingSplit]
+        let remainingUp: [UpTransaction]
+        let remainingYNAB: [YNABTransaction]
+    }
+
+    /// Pass 1a+1s: direct matches and shared costs already in YNAB whose
+    /// names agree, claimed together one-to-one across every Up and YNAB id.
+    /// Ranked by date gap (1a: Up to YNAB; 1s: purchase to YNAB), then pairs
+    /// before triples, then each kind's own tie-breaks. A same-merchant bill
+    /// a week away must not take a YNAB row that a same-day split explains.
+    func matchNamedDirectAndSplits(
+        up: [UpTransaction],
+        ynab: [YNABTransaction],
+        tolerance: Int,
+        reimbursementWindow: Int,
+        checkCancellation: () throws -> Void,
+        progress: (Int, Int) -> Void
+    ) throws -> NamedFirstResult {
+        let pairs = try directCandidates(
+            up: up,
+            ynab: ynab,
+            tolerance: tolerance,
+            requireAlikeNames: true,
+            checkCancellation: checkCancellation,
+            progress: progress
+        )
+        let triples = try existingSplitCandidates(
+            up: up,
+            ynab: ynab,
+            tolerance: tolerance,
+            reimbursementWindow: reimbursementWindow,
+            requireAlikeNames: true,
+            checkCancellation: checkCancellation,
+            progress: progress
+        )
+        // Each list is already in its own tie-break order; `rank` keeps that
+        // order within a kind and gap.
+        enum Kind { case pair(DirectCandidate), triple(ExistingCandidate) }
+        struct Ranked { let gap: Int; let kindOrder: Int; let rank: Int; let kind: Kind }
+        var ranked = pairs.enumerated().map { Ranked(gap: $1.gap, kindOrder: 0, rank: $0, kind: .pair($1)) }
+            + triples.enumerated().map { Ranked(gap: $1.dateGap, kindOrder: 1, rank: $0, kind: .triple($1)) }
+        ranked.sort {
+            if $0.gap != $1.gap { return $0.gap < $1.gap }
+            if $0.kindOrder != $1.kindOrder { return $0.kindOrder < $1.kindOrder }
+            return $0.rank < $1.rank
+        }
 
         var usedUp: Set<String> = []
         var usedYNAB: Set<String> = []
-        var matches: [DirectMatch] = []
-        for candidate in candidates {
-            guard !usedUp.contains(candidate.up.id), !usedYNAB.contains(candidate.ynab.id) else { continue }
-            usedUp.insert(candidate.up.id)
-            usedYNAB.insert(candidate.ynab.id)
-            matches.append(.init(
-                upID: candidate.up.id,
-                ynabID: candidate.ynab.id,
-                cents: candidate.up.money.cents,
-                dayGap: candidate.gap
-            ))
+        var direct: [DirectMatch] = []
+        var splits: [ExistingSplit] = []
+        for candidate in ranked {
+            try checkCancellation()
+            switch candidate.kind {
+            case .pair(let pair):
+                guard !usedUp.contains(pair.up.id), !usedYNAB.contains(pair.ynab.id) else { continue }
+                usedUp.insert(pair.up.id)
+                usedYNAB.insert(pair.ynab.id)
+                direct.append(pair.match)
+            case .triple(let triple):
+                guard !usedYNAB.contains(triple.ynab.id),
+                      !usedUp.contains(triple.purchase.id),
+                      !usedUp.contains(triple.deposit.id) else { continue }
+                usedYNAB.insert(triple.ynab.id)
+                usedUp.insert(triple.purchase.id)
+                usedUp.insert(triple.deposit.id)
+                splits.append(triple.split)
+            }
         }
-        return DirectResult(
-            matches: matches,
+        return NamedFirstResult(
+            direct: direct,
+            splits: splits,
             remainingUp: up.filter { !usedUp.contains($0.id) },
             remainingYNAB: ynab.filter { !usedYNAB.contains($0.id) }
         )
@@ -565,6 +658,15 @@ private extension Reconciler {
         let ynab: YNABTransaction
         let purchase: UpTransaction
         let deposit: UpTransaction
+
+        var split: ExistingSplit {
+            .init(
+                ynabID: ynab.id,
+                purchaseID: purchase.id,
+                depositID: deposit.id,
+                yourShareCents: ynab.money.cents
+            )
+        }
     }
 
     func matchExistingSplits(
@@ -576,6 +678,45 @@ private extension Reconciler {
         checkCancellation: () throws -> Void,
         progress: (Int, Int) -> Void
     ) throws -> ExistingResult {
+        let candidates = try existingSplitCandidates(
+            up: up,
+            ynab: ynab,
+            tolerance: tolerance,
+            reimbursementWindow: reimbursementWindow,
+            requireAlikeNames: requireAlikeNames,
+            checkCancellation: checkCancellation,
+            progress: progress
+        )
+        var usedUp: Set<String> = []
+        var usedYNAB: Set<String> = []
+        var matches: [ExistingSplit] = []
+        for candidate in candidates {
+            guard !usedYNAB.contains(candidate.ynab.id),
+                  !usedUp.contains(candidate.purchase.id),
+                  !usedUp.contains(candidate.deposit.id) else { continue }
+            usedYNAB.insert(candidate.ynab.id)
+            usedUp.insert(candidate.purchase.id)
+            usedUp.insert(candidate.deposit.id)
+            matches.append(candidate.split)
+        }
+        return .init(
+            matches: matches,
+            remainingUp: up.filter { !usedUp.contains($0.id) },
+            remainingYNAB: ynab.filter { !usedYNAB.contains($0.id) }
+        )
+    }
+
+    /// Every purchase + deposit pair that adds up to a negative YNAB row,
+    /// sorted by date gap, evenness, YNAB id, purchase id, deposit id.
+    func existingSplitCandidates(
+        up: [UpTransaction],
+        ynab: [YNABTransaction],
+        tolerance: Int,
+        reimbursementWindow: Int,
+        requireAlikeNames: Bool,
+        checkCancellation: () throws -> Void,
+        progress: (Int, Int) -> Void
+    ) throws -> [ExistingCandidate] {
         let purchases = up.filter { $0.money.cents < 0 }
         let deposits = up.filter { $0.money.cents > 0 }
         let purchasesByDay = Dictionary(grouping: purchases, by: { $0.date.dayOrdinal })
@@ -618,28 +759,7 @@ private extension Reconciler {
             if $0.purchase.id != $1.purchase.id { return $0.purchase.id < $1.purchase.id }
             return $0.deposit.id < $1.deposit.id
         }
-        var usedUp: Set<String> = []
-        var usedYNAB: Set<String> = []
-        var matches: [ExistingSplit] = []
-        for candidate in candidates {
-            guard !usedYNAB.contains(candidate.ynab.id),
-                  !usedUp.contains(candidate.purchase.id),
-                  !usedUp.contains(candidate.deposit.id) else { continue }
-            usedYNAB.insert(candidate.ynab.id)
-            usedUp.insert(candidate.purchase.id)
-            usedUp.insert(candidate.deposit.id)
-            matches.append(.init(
-                ynabID: candidate.ynab.id,
-                purchaseID: candidate.purchase.id,
-                depositID: candidate.deposit.id,
-                yourShareCents: candidate.ynab.money.cents
-            ))
-        }
-        return .init(
-            matches: matches,
-            remainingUp: up.filter { !usedUp.contains($0.id) },
-            remainingYNAB: ynab.filter { !usedYNAB.contains($0.id) }
-        )
+        return candidates
     }
 
     struct ShortlistResult {

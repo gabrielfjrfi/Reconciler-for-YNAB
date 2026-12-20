@@ -29,7 +29,10 @@ extension ReconcileViewModel {
             pushedLogStorage: MemoryPushedLogStorage(),
             authenticator: FakeSetupAuthenticator(),
             tokenRelay: FakeYNABTokenRelay(),
-            makeUpClient: { FakeSetupUpClient(token: $0) },
+            // The review token behaves as in a real launch, so setup can be checked with it.
+            makeUpClient: { token in
+                ReviewDemo.isReviewToken(token) ? ReviewUpClient() as any UpClientProtocol : FakeSetupUpClient(token: token)
+            },
             makeYNABClient: { _ in FakeSetupYNABClient() },
             fixtureRefresh: { [box] in
                 box.model?.installSampleData()

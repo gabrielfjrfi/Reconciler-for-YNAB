@@ -72,7 +72,9 @@ style as the existing "Sample data" label, without its Exit button.
 
 ### 4. Build number — `YNAB Reconciler.xcodeproj/project.pbxproj`
 
-`CURRENT_PROJECT_VERSION` from `3` to `4` in all four configurations.
+Dropped at review (2026-12-21): build numbers now come from
+`scripts/testflight.sh`, so `CURRENT_PROJECT_VERSION` stays as committed.
+Original text: `CURRENT_PROJECT_VERSION` from `3` to `4` in all four configurations.
 `MARKETING_VERSION` stays `1.0`.
 
 ### 5. Tests — `YNAB ReconcilerTests/`
@@ -103,7 +105,7 @@ style as the existing "Sample data" label, without its Exit button.
    with the review token shows the 8 demo rows; the label "Demo Up data
    (review token)" is visible.
 3. Any other token still uses the real Up client (test or code reference).
-4. Settings > About shows Version "1.0 (4)".
+4. ~~Settings > About shows Version "1.0 (4)".~~ Dropped with Scope 4.
 5. All engine and app tests pass; golden fixtures untouched.
 
 ## Tests

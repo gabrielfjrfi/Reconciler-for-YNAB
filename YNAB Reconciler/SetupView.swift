@@ -33,7 +33,7 @@ struct SetupView: View {
             Group {
                 switch step {
                 case .welcome:
-                    WelcomeStep(
+                    WelcomeTour(
                         onSetUp: {
                             model.completeSetupWelcome()
                             step = .up
@@ -70,7 +70,8 @@ struct SetupView: View {
                 }
             }
             .appListSurface()
-            .navigationTitle("Set up")
+            // The tour has its own title on each page.
+            .navigationTitle(step == .welcome ? "" : "Set up")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if step != .welcome {
@@ -93,33 +94,6 @@ struct SetupView: View {
 }
 
 // MARK: - Steps
-
-private struct WelcomeStep: View {
-    let onSetUp: () -> Void
-    let onTrySampleData: () -> Void
-
-    var body: some View {
-        Form {
-            Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Welcome to Reconciler")
-                        .font(.title2)
-                        .fontWeight(.semibold)
-                    Text("Reconciler compares your Up transactions with the YNAB account you keep by hand, shows what is missing or different, and enters the missing ones into YNAB for you.")
-                }
-                .padding(.vertical, 4)
-            }
-            .appCardRows()
-
-            Section {
-                SetupPrimaryButton("Set up", action: onSetUp)
-                Button("Try with sample data", action: onTrySampleData)
-                    .frame(maxWidth: .infinity)
-            }
-            .listRowBackground(Color.clear)
-        }
-    }
-}
 
 private struct UpTokenStep: View {
     @Bindable var model: ReconcileViewModel
@@ -428,7 +402,7 @@ private struct SetupErrorSection: View {
     }
 }
 
-private struct SetupPrimaryButton: View {
+struct SetupPrimaryButton: View {
     let title: String
     var isWorking = false
     let action: () -> Void

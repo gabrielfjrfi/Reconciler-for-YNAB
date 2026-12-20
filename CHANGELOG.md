@@ -6,6 +6,8 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- New users see a four-page welcome tour: who the app is for, what it
+  does, and what you need (a free Up token and a YNAB account). [018]
 - For App Review: typing the public review token in the Up token field
   shows built-in demo Up data, labelled "Demo Up data (review token)";
   YNAB stays real. [014]

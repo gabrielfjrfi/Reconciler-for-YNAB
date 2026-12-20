@@ -6,6 +6,9 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- For App Review: typing the public review token in the Up token field
+  shows built-in demo Up data, labelled "Demo Up data (review token)";
+  YNAB stays real. [014]
 
 ## 1.0 (in App Review; TestFlight builds 1-4)
 

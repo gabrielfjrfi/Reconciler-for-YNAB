@@ -15,6 +15,11 @@ struct ReconcileView: View {
                         SampleDataBanner(exit: exitSampleMode)
                     }
                     .listRowBackground(AppTheme.featureCard.opacity(0.98))
+                } else if model.isUsingReviewDemo {
+                    Section {
+                        ReviewDemoLabel()
+                    }
+                    .listRowBackground(AppTheme.featureCard.opacity(0.98))
                 }
                 Group {
                     if let reconciliation = model.reconciliation {
@@ -198,6 +203,15 @@ private struct SampleDataBanner: View {
             Button("Exit", action: exit)
                 .buttonStyle(.bordered)
         }
+    }
+}
+
+/// Marks that Up data is the built-in demo for the App Review token. No way out here:
+/// changing the Up token in Settings switches back to real Up data.
+private struct ReviewDemoLabel: View {
+    var body: some View {
+        Label("Demo Up data (review token)", systemImage: "testtube.2")
+            .font(.headline)
     }
 }
 

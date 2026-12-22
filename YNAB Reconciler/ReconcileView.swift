@@ -718,6 +718,12 @@ private struct ActionRowContainer<Destination: View>: View {
     @ViewBuilder let destination: () -> Destination
     @State private var isChoosingPurchase = false
 
+    /// A correction is read out with its reason and fix, since that is what the row is for.
+    private var detailsLabel: String {
+        guard let amend = row.amend else { return "View details for \(row.title)" }
+        return "\(row.title), \(row.detail), \(amend.shortInstruction)"
+    }
+
     var body: some View {
         let locked = model.isLocked(row)
         let categoryRequired = row.isSendable && model.draft(for: row).categoryID == nil
@@ -739,7 +745,7 @@ private struct ActionRowContainer<Destination: View>: View {
                         status: categoryRequired ? .categoryRequired : .none
                     )
                 }
-                .accessibilityLabel("View details for \(row.title)")
+                .accessibilityLabel(detailsLabel)
                 .accessibilityHint("Opens transaction details")
             } else if purchaseRequired {
                 Button {
@@ -923,17 +929,27 @@ private struct ActionRowLabel: View {
 
     let row: ActionRow
     let status: Status
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        // At accessibility sizes the name wraps above the amount; side by side it is cut to "…".
+        let isLargeText = dynamicTypeSize.isAccessibilitySize
+        let titleLayout = isLargeText
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+            titleLayout {
                 Text(row.title)
                     .font(.body)
-                    .lineLimit(1)
+                    .lineLimit(isLargeText ? nil : 1)
                     .truncationMode(.tail)
                     .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: isLargeText)
                     .layoutPriority(1)
-                Spacer()
+                if !isLargeText {
+                    Spacer()
+                }
                 Text(verbatim: Money(cents: row.balanceEffectCents).dollars)
                     .font(.body.monospacedDigit())
                     .fixedSize(horizontal: true, vertical: false)
@@ -941,9 +957,15 @@ private struct ActionRowLabel: View {
             Text(row.detail)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .lineLimit(isLargeText ? nil : 1)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
+            if let amend = row.amend {
+                Text(amend.shortInstruction)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(alignment: .lastTextBaseline) {
                 Text(row.date.description)
                     .font(.caption)
@@ -974,7 +996,9 @@ private struct ActionRowLabel: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
-            "\(row.title), \(row.detail), \(row.date.description)"
+            [row.title, row.detail, row.amend?.shortInstruction, row.date.description]
+                .compactMap { $0 }
+                .joined(separator: ", ")
         )
         .accessibilityValue(Money(cents: row.balanceEffectCents).dollars)
     }
@@ -989,6 +1013,10 @@ private struct ActionRowLabel: View {
 #Preview("Reconcile · Dark") {
     ReconcileView(model: .fixturePreview())
         .preferredColorScheme(.dark)
+}
+
+#Preview("Reconcile · Repaid bill the app sent") {
+    ReconcileView(model: .repaidBillPreview())
 }
 
 #Preview("Reconcile · AX5") {

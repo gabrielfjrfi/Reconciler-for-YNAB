@@ -29,6 +29,26 @@ struct RowDetailView: View {
     private var amendForm: some View {
         Form {
             Group {
+                if let whatHappened = row.whatHappened, let whatToDo = row.whatToDo {
+                    Section("What happened") {
+                        Text(whatHappened)
+                    }
+
+                    Section {
+                        Label {
+                            Text(whatToDo)
+                        } icon: {
+                            Image(systemName: "pencil")
+                                .accessibilityHidden(true)
+                        }
+                        .accessibilityElement(children: .combine)
+                    } header: {
+                        Text("What to do")
+                    } footer: {
+                        Text("There's no send button: corrections are made by hand in YNAB, and this row disappears on the next refresh once YNAB matches.")
+                    }
+                }
+
                 Section("YNAB entry") {
                     ynabEntryRows
                 }
@@ -41,35 +61,6 @@ struct RowDetailView: View {
                         LabeledContent("Difference") {
                             Text(verbatim: Money(cents: amend.differenceCents).dollars)
                         }
-                    }
-
-                    Section("Cause") {
-                        Text(causeDescription(amend))
-                        if let repayment = amend.cause.repayment {
-                            LabeledContent("Repayment") {
-                                VStack(alignment: .trailing) {
-                                    Text(verbatim: Money(cents: repayment.cents).dollars)
-                                    Text("\(repayment.description) · \(repayment.date.description)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-
-                    Section {
-                        Label {
-                            Text("Edit this transaction in YNAB to \(Money(cents: amend.correctedCents).dollars)")
-                        } icon: {
-                            Image(systemName: "pencil")
-                                .accessibilityHidden(true)
-                        }
-                        .accessibilityElement(children: .combine)
-                    } header: {
-                        Text("What to do")
-                    } footer: {
-                        Text("There's no send button: corrections are made by hand in YNAB, and this row disappears on the next refresh once YNAB matches.")
                     }
                 }
             }
@@ -117,23 +108,6 @@ struct RowDetailView: View {
         } else {
             Text("This YNAB entry is no longer available.")
                 .foregroundStyle(.secondary)
-        }
-    }
-
-    private func causeDescription(_ amend: AmendDetail) -> String {
-        switch amend.cause {
-        case .typo:
-            return "Probably a typo"
-        case let .settledDifferently(heldCents):
-            let held = Money(cents: heldCents).dollars
-            let settled = Money(cents: amend.correctedCents).dollars
-            return "Was pending at \(held), settled at \(settled)"
-        case let .repaidHalf(repayment):
-            let amount = Money(cents: repayment.cents).dollars
-            return "Partner repaid half (\(amount) on \(repayment.date.description) from \(repayment.description))"
-        case let .repaidInFull(repayment):
-            let amount = Money(cents: repayment.cents).dollars
-            return "Partner repaid in full (\(amount) on \(repayment.date.description) from \(repayment.description)). Set this YNAB entry to $0.00 or delete it."
         }
     }
 
@@ -277,16 +251,6 @@ struct CategoryPickerView: View {
             let matches = group.categories.filter { $0.name.localizedCaseInsensitiveContains(query) }
             guard !matches.isEmpty else { return nil }
             return YNABCategoryGroup(id: group.id, name: group.name, categories: matches)
-        }
-    }
-}
-
-private extension AmendCause {
-    /// The partner repayment behind a full-price correction, half or full.
-    var repayment: RepaymentInfo? {
-        switch self {
-        case let .repaidHalf(repayment), let .repaidInFull(repayment): repayment
-        case .typo, .settledDifferently: nil
         }
     }
 }

@@ -1434,6 +1434,107 @@ struct RepaidAmendRowTests {
     }
 }
 
+/// Corrections on purchases the app entered itself are never treated as already sent.
+@MainActor
+struct SentPurchaseCorrectionTests {
+    @Test func fullRepaymentOfASentBillIsACorrection() throws {
+        let model = try model(billCents: -2399, repaymentCents: 2399, ynabCents: -2399)
+        let row = try #require(rows(.amend, in: model).first)
+        #expect(!model.isLocked(row))
+        #expect(rows(.sent, in: model).isEmpty)
+        #expect(model.hasRowsNeedingAction)
+        #expect(plain(row.amend?.shortInstruction) == "Delete it in YNAB, or set it to $0.00")
+        #expect(plain(row.whatHappened) == "$partner_handle repaid $23.99 on 2026-11-09, the full price of Online Shop. It cost you nothing in the end, but YNAB still has -$23.99.")
+        #expect(plain(row.whatToDo) == "In YNAB, delete the Web Store entry dated 2026-11-06 for -$23.99, or change its amount to $0.00.")
+    }
+
+    @Test func halfRepaymentOfASentBillIsACorrection() throws {
+        let model = try model(billCents: -3050, repaymentCents: 1525, ynabCents: -3050)
+        let row = try #require(rows(.amend, in: model).first)
+        #expect(rows(.sent, in: model).isEmpty)
+        #expect(plain(row.amend?.shortInstruction) == "Change -$30.50 to -$15.25 in YNAB")
+        #expect(plain(row.whatHappened) == "$partner_handle repaid $15.25 on 2026-11-09, half of Online Shop. Your half is -$15.25, but YNAB still has the full -$30.50.")
+        #expect(plain(row.whatToDo) == "In YNAB, change the amount of the Web Store entry dated 2026-11-06 from -$30.50 to -$15.25.")
+    }
+
+    @Test func sentPurchaseSettledForAnotherAmountIsACorrection() throws {
+        let model = try model(billCents: -1450, heldCents: -1200, ynabCents: -1200)
+        let row = try #require(rows(.amend, in: model).first)
+        #expect(rows(.sent, in: model).isEmpty)
+        #expect(plain(row.whatHappened) == "Online Shop was pending at -$12.00, then settled at -$14.50. YNAB still has -$12.00.")
+    }
+
+    @Test func typoOnASentPurchaseIsACorrection() throws {
+        let model = try model(billCents: -1040, ynabCents: -1004)
+        let row = try #require(rows(.amend, in: model).first)
+        #expect(rows(.sent, in: model).isEmpty)
+        #expect(plain(row.whatHappened) == "Up has -$10.40 for Online Shop, but YNAB has -$10.04. It's probably a typo.")
+    }
+
+    @Test(arguments: [nil, 0] as [Int?])
+    func fixingARepaidBillInYNABClearsTheRow(ynabCents: Int?) throws {
+        let model = try model(billCents: -2399, repaymentCents: 2399, ynabCents: ynabCents)
+        #expect(model.actionGroups.allSatisfy { $0.rows.isEmpty })
+        #expect(model.reconciliation?.totals.gapCents == 0)
+        #expect(model.hasNoDiscrepancies)
+    }
+
+    @Test func sentPurchaseMissingFromYNABStaysLocked() throws {
+        let model = try model(billCents: -2399, ynabCents: nil)
+        #expect(rows(.add, in: model).isEmpty)
+        let row = try #require(rows(.sent, in: model).first)
+        #expect(row.id == "bill")
+        #expect(model.isLocked(row))
+
+        model.setCategory(YNABCategory(id: "c", name: "Shopping"), for: row)
+        model.toggleSelection(for: row)
+        #expect(model.selectedSendCount == 0)
+    }
+
+    @Test func minusSignStaysWithItsAmountInText() {
+        #expect(Money(cents: -1525).dollarsInText == "-\u{2060}$15.25")
+        #expect(Money(cents: 1525).dollarsInText == "$15.25")
+    }
+
+    /// The text without the invisible word joiners.
+    private func plain(_ text: String?) -> String? {
+        text?.replacingOccurrences(of: "\u{2060}", with: "")
+    }
+
+    private func rows(_ group: ActionGroup.ID, in model: ReconcileViewModel) -> [ActionRow] {
+        model.actionGroups.first { $0.id == group }?.rows ?? []
+    }
+
+    /// One purchase that is in the pushed log, with an optional repayment and YNAB entry.
+    private func model(
+        billCents: Int,
+        heldCents: Int? = nil,
+        repaymentCents: Int? = nil,
+        ynabCents: Int?
+    ) throws -> ReconcileViewModel {
+        let hold = heldCents.map { #","holdInfo":{"amount":{"valueInBaseUnits":\#($0)}}"# } ?? ""
+        let repayment = repaymentCents.map {
+            #",{"id":"repay","attributes":{"status":"SETTLED","description":"$partner_handle","rawText":null,"transactionType":"Deposit","createdAt":"2026-11-09T12:00:00+11:00","amount":{"valueInBaseUnits":\#($0)}}}"#
+        } ?? ""
+        let upJSON = #"{"data":[{"id":"bill","attributes":{"status":"SETTLED","description":"Online Shop","rawText":null,"transactionType":"Purchase","createdAt":"2026-11-05T12:00:00+11:00","amount":{"valueInBaseUnits":\#(billCents)}\#(hold)}}\#(repayment)]}"#
+        let entry = ynabCents.map {
+            #"{"id":"y-bill","date":"2026-11-06","amount":\#($0 * 10),"payee_name":"Web Store","cleared":"cleared","deleted":false}"#
+        } ?? ""
+        let ynabJSON = #"{"data":{"transactions":[\#(entry)]}}"#
+
+        let model = ReconcileViewModel.sampleMode()
+        model.pushedLog = ["bill": Date()]
+        model.installFixture(
+            up: try JSONDecoder().decode(UpResponse.self, from: Data(upJSON.utf8)).data,
+            ynab: try JSONDecoder().decode(YNABResponse.self, from: Data(ynabJSON.utf8)).normalizedTransactions().values,
+            categories: [],
+            payees: []
+        )
+        #expect(model.reconciliation?.totals.identityHolds == true)
+        return model
+    }
+}
+
 /// When the main screen asks for a YNAB sign-in (plan 011).
 @MainActor
 struct SignInPromptTests {

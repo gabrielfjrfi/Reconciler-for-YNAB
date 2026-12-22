@@ -126,6 +126,10 @@ preventing duplicates. It maps Up transaction id to a timestamp.
 **A share logs two ids** — the purchase and the repayment — or the repayment
 could be sent again on its own afterwards.
 
+Only rows that can be sent (**Enter in YNAB**, **Enter your half**) are locked
+by the log. A correction on a purchase the app sent carries the same Up id, but
+the fix in YNAB is still to be made, so it stays under **Correct the amount**.
+
 Provide a way to clear it, with a warning that re-sending duplicates in YNAB.
 The self-correcting property is worth surfacing: anything already pushed will
 match on the next refresh and drop off the list by itself.

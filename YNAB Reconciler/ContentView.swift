@@ -23,6 +23,10 @@ struct ContentView: View {
     init() {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-FixtureRepaidBill") {
+            _model = State(initialValue: .repaidBillPreview())
+            return
+        }
         if arguments.contains("-FixtureData") {
             // Fixture launches never show setup.
             _model = State(initialValue: .fixtureLaunch(

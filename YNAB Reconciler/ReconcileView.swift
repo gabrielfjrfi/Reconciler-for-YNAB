@@ -945,6 +945,7 @@ private struct ActionRowLabel: View {
                     .lineLimit(isLargeText ? nil : 1)
                     .truncationMode(.tail)
                     .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: isLargeText)
                     .layoutPriority(1)
                 if !isLargeText {
                     Spacer()

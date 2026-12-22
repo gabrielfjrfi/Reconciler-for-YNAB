@@ -71,6 +71,12 @@ extension Money {
     var dollars: String {
         "\(cents < 0 ? "-" : "")$\(Money(cents: abs(cents)).formatted)"
     }
+
+    /// `dollars` for use inside a sentence: a word joiner keeps the minus sign on the same line
+    /// as its amount when the text wraps.
+    var dollarsInText: String {
+        dollars.replacingOccurrences(of: "-$", with: "-\u{2060}$")
+    }
 }
 
 /// A YNAB entry as shown on a detail screen; every field comes from the YNAB transaction.
@@ -124,7 +130,7 @@ struct AmendDetail: Equatable {
         if case .repaidInFull = cause {
             return "Delete it in YNAB, or set it to $0.00"
         }
-        return "Change \(Money(cents: currentCents).dollars) to \(Money(cents: correctedCents).dollars) in YNAB"
+        return "Change \(Money(cents: currentCents).dollarsInText) to \(Money(cents: correctedCents).dollarsInText) in YNAB"
     }
 }
 
@@ -151,18 +157,18 @@ struct ActionRow: Identifiable, Equatable {
     /// What happened, in words, for `.amend` rows.
     var whatHappened: String? {
         guard let amend else { return nil }
-        let current = Money(cents: amend.currentCents).dollars
-        let corrected = Money(cents: amend.correctedCents).dollars
+        let current = Money(cents: amend.currentCents).dollarsInText
+        let corrected = Money(cents: amend.correctedCents).dollarsInText
         switch amend.cause {
         case .typo:
             return "Up has \(corrected) for \(title), but YNAB has \(current). It's probably a typo."
         case let .settledDifferently(heldCents):
-            return "\(title) was pending at \(Money(cents: heldCents).dollars), then settled at \(corrected). YNAB still has \(current)."
+            return "\(title) was pending at \(Money(cents: heldCents).dollarsInText), then settled at \(corrected). YNAB still has \(current)."
         case let .repaidHalf(repayment):
-            let paid = Money(cents: repayment.cents).dollars
+            let paid = Money(cents: repayment.cents).dollarsInText
             return "\(repayment.description) repaid \(paid) on \(repayment.date.description), half of \(title). Your half is \(corrected), but YNAB still has the full \(current)."
         case let .repaidInFull(repayment):
-            let paid = Money(cents: repayment.cents).dollars
+            let paid = Money(cents: repayment.cents).dollarsInText
             return "\(repayment.description) repaid \(paid) on \(repayment.date.description), the full price of \(title). It cost you nothing in the end, but YNAB still has \(current)."
         }
     }
@@ -170,8 +176,8 @@ struct ActionRow: Identifiable, Equatable {
     /// Which YNAB entry to change and how, for `.amend` rows.
     var whatToDo: String? {
         guard let amend else { return nil }
-        let current = Money(cents: amend.currentCents).dollars
-        let corrected = Money(cents: amend.correctedCents).dollars
+        let current = Money(cents: amend.currentCents).dollarsInText
+        let corrected = Money(cents: amend.correctedCents).dollarsInText
         let payee = ynabEntry.map { $0.payee.isEmpty ? "No payee" : $0.payee } ?? title
         let entry = "the \(payee) entry dated \((ynabEntry?.date ?? date).description)"
         if case .repaidInFull = amend.cause {

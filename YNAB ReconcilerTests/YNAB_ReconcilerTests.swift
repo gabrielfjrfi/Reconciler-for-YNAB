@@ -1443,32 +1443,32 @@ struct SentPurchaseCorrectionTests {
         #expect(!model.isLocked(row))
         #expect(rows(.sent, in: model).isEmpty)
         #expect(model.hasRowsNeedingAction)
-        #expect(row.amend?.shortInstruction == "Delete it in YNAB, or set it to $0.00")
-        #expect(row.whatHappened == "$partner_handle repaid $23.99 on 2026-11-09, the full price of Online Shop. It cost you nothing in the end, but YNAB still has -$23.99.")
-        #expect(row.whatToDo == "In YNAB, delete the Web Store entry dated 2026-11-06 for -$23.99, or change its amount to $0.00.")
+        #expect(plain(row.amend?.shortInstruction) == "Delete it in YNAB, or set it to $0.00")
+        #expect(plain(row.whatHappened) == "$partner_handle repaid $23.99 on 2026-11-09, the full price of Online Shop. It cost you nothing in the end, but YNAB still has -$23.99.")
+        #expect(plain(row.whatToDo) == "In YNAB, delete the Web Store entry dated 2026-11-06 for -$23.99, or change its amount to $0.00.")
     }
 
     @Test func halfRepaymentOfASentBillIsACorrection() throws {
         let model = try model(billCents: -3050, repaymentCents: 1525, ynabCents: -3050)
         let row = try #require(rows(.amend, in: model).first)
         #expect(rows(.sent, in: model).isEmpty)
-        #expect(row.amend?.shortInstruction == "Change -$30.50 to -$15.25 in YNAB")
-        #expect(row.whatHappened == "$partner_handle repaid $15.25 on 2026-11-09, half of Online Shop. Your half is -$15.25, but YNAB still has the full -$30.50.")
-        #expect(row.whatToDo == "In YNAB, change the amount of the Web Store entry dated 2026-11-06 from -$30.50 to -$15.25.")
+        #expect(plain(row.amend?.shortInstruction) == "Change -$30.50 to -$15.25 in YNAB")
+        #expect(plain(row.whatHappened) == "$partner_handle repaid $15.25 on 2026-11-09, half of Online Shop. Your half is -$15.25, but YNAB still has the full -$30.50.")
+        #expect(plain(row.whatToDo) == "In YNAB, change the amount of the Web Store entry dated 2026-11-06 from -$30.50 to -$15.25.")
     }
 
     @Test func sentPurchaseSettledForAnotherAmountIsACorrection() throws {
         let model = try model(billCents: -1450, heldCents: -1200, ynabCents: -1200)
         let row = try #require(rows(.amend, in: model).first)
         #expect(rows(.sent, in: model).isEmpty)
-        #expect(row.whatHappened == "Online Shop was pending at -$12.00, then settled at -$14.50. YNAB still has -$12.00.")
+        #expect(plain(row.whatHappened) == "Online Shop was pending at -$12.00, then settled at -$14.50. YNAB still has -$12.00.")
     }
 
     @Test func typoOnASentPurchaseIsACorrection() throws {
         let model = try model(billCents: -1040, ynabCents: -1004)
         let row = try #require(rows(.amend, in: model).first)
         #expect(rows(.sent, in: model).isEmpty)
-        #expect(row.whatHappened == "Up has -$10.40 for Online Shop, but YNAB has -$10.04. It's probably a typo.")
+        #expect(plain(row.whatHappened) == "Up has -$10.40 for Online Shop, but YNAB has -$10.04. It's probably a typo.")
     }
 
     @Test(arguments: [nil, 0] as [Int?])
@@ -1489,6 +1489,16 @@ struct SentPurchaseCorrectionTests {
         model.setCategory(YNABCategory(id: "c", name: "Shopping"), for: row)
         model.toggleSelection(for: row)
         #expect(model.selectedSendCount == 0)
+    }
+
+    @Test func minusSignStaysWithItsAmountInText() {
+        #expect(Money(cents: -1525).dollarsInText == "-\u{2060}$15.25")
+        #expect(Money(cents: 1525).dollarsInText == "$15.25")
+    }
+
+    /// The text without the invisible word joiners.
+    private func plain(_ text: String?) -> String? {
+        text?.replacingOccurrences(of: "\u{2060}", with: "")
     }
 
     private func rows(_ group: ActionGroup.ID, in model: ReconcileViewModel) -> [ActionRow] {

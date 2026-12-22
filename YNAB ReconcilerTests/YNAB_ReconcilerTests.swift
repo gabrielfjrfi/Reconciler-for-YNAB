@@ -1474,7 +1474,7 @@ struct SentPurchaseCorrectionTests {
     @Test(arguments: [nil, 0] as [Int?])
     func fixingARepaidBillInYNABClearsTheRow(ynabCents: Int?) throws {
         let model = try model(billCents: -2399, repaymentCents: 2399, ynabCents: ynabCents)
-        #expect(model.actionGroups.allSatisfy(\.rows.isEmpty))
+        #expect(model.actionGroups.allSatisfy { $0.rows.isEmpty })
         #expect(model.reconciliation?.totals.gapCents == 0)
         #expect(model.hasNoDiscrepancies)
     }

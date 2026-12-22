@@ -6,6 +6,9 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- Corrections on purchases the app sent itself, such as a bill a partner
+  repaid in full, now show under "Correct the amount" instead of "Sent to
+  YNAB", and say what happened and what to change in YNAB.
 - New users see a four-page welcome tour: who the app is for, what it
   does, and what you need (a free Up token and a YNAB account). [018, 018c]
 - The Up token field and its link now say Up tokens are free. [018b]

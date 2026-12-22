@@ -19,7 +19,8 @@ code looks the way it does stays next to the code.
 - **Launch arguments** (Debug only): `-FixtureData` (fake data, no network),
   with `-FixtureRefreshFails`, `-FixtureSessionExpired`,
   `-FixtureSessionExpiredEmpty`, `-FakeExpiredYNABSession` for failure
-  paths; `-FakeSetupData` (with `-ResetFakeSetup`) for guided setup.
+  paths; `-FixtureRepaidBill` (a bill the app sent, then repaid in full);
+  `-FakeSetupData` (with `-ResetFakeSetup`) for guided setup.
 - **Real data:** the owner runs `scripts/report.sh [--since YYYY-MM-DD]` and
   the coordinator reads `reports/<latest>/report.txt` (gitignored, never
   committed).

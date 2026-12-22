@@ -944,6 +944,12 @@ private struct ActionRowLabel: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
+            if let amend = row.amend {
+                Text(amend.shortInstruction)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(alignment: .lastTextBaseline) {
                 Text(row.date.description)
                     .font(.caption)
@@ -974,7 +980,9 @@ private struct ActionRowLabel: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
-            "\(row.title), \(row.detail), \(row.date.description)"
+            [row.title, row.detail, row.amend?.shortInstruction, row.date.description]
+                .compactMap { $0 }
+                .joined(separator: ", ")
         )
         .accessibilityValue(Money(cents: row.balanceEffectCents).dollars)
     }
@@ -989,6 +997,10 @@ private struct ActionRowLabel: View {
 #Preview("Reconcile · Dark") {
     ReconcileView(model: .fixturePreview())
         .preferredColorScheme(.dark)
+}
+
+#Preview("Reconcile · Repaid bill the app sent") {
+    ReconcileView(model: .repaidBillPreview())
 }
 
 #Preview("Reconcile · AX5") {

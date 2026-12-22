@@ -115,6 +115,17 @@ struct AmendDetail: Equatable {
     /// What YNAB should hold, per Up.
     let correctedCents: Int
     let differenceCents: Int
+
+    /// What YNAB holds now, as reported by the engine.
+    var currentCents: Int { correctedCents - differenceCents }
+
+    /// The fix in a few words, for the row in the list.
+    var shortInstruction: String {
+        if case .repaidInFull = cause {
+            return "Delete it in YNAB, or set it to $0.00"
+        }
+        return "Change \(Money(cents: currentCents).dollars) to \(Money(cents: correctedCents).dollars) in YNAB"
+    }
 }
 
 struct ActionRow: Identifiable, Equatable {
@@ -136,6 +147,38 @@ struct ActionRow: Identifiable, Equatable {
     var ynabEntry: YNABEntry?
     /// The current and corrected amounts and the cause, for `.amend` rows.
     var amend: AmendDetail?
+
+    /// What happened, in words, for `.amend` rows.
+    var whatHappened: String? {
+        guard let amend else { return nil }
+        let current = Money(cents: amend.currentCents).dollars
+        let corrected = Money(cents: amend.correctedCents).dollars
+        switch amend.cause {
+        case .typo:
+            return "Up has \(corrected) for \(title), but YNAB has \(current). It's probably a typo."
+        case let .settledDifferently(heldCents):
+            return "\(title) was pending at \(Money(cents: heldCents).dollars), then settled at \(corrected). YNAB still has \(current)."
+        case let .repaidHalf(repayment):
+            let paid = Money(cents: repayment.cents).dollars
+            return "\(repayment.description) repaid \(paid) on \(repayment.date.description), half of \(title). Your half is \(corrected), but YNAB still has the full \(current)."
+        case let .repaidInFull(repayment):
+            let paid = Money(cents: repayment.cents).dollars
+            return "\(repayment.description) repaid \(paid) on \(repayment.date.description), the full price of \(title). It cost you nothing in the end, but YNAB still has \(current)."
+        }
+    }
+
+    /// Which YNAB entry to change and how, for `.amend` rows.
+    var whatToDo: String? {
+        guard let amend else { return nil }
+        let current = Money(cents: amend.currentCents).dollars
+        let corrected = Money(cents: amend.correctedCents).dollars
+        let payee = ynabEntry.map { $0.payee.isEmpty ? "No payee" : $0.payee } ?? title
+        let entry = "the \(payee) entry dated \((ynabEntry?.date ?? date).description)"
+        if case .repaidInFull = amend.cause {
+            return "In YNAB, delete \(entry) for \(current), or change its amount to \(corrected)."
+        }
+        return "In YNAB, change the amount of \(entry) from \(current) to \(corrected)."
+    }
 }
 
 struct ActionGroup: Identifiable, Equatable {
@@ -449,7 +492,7 @@ final class ReconcileViewModel {
             ActionGroup(
                 id: .amend,
                 title: "Correct the amount",
-                explanation: "Likely amount entry mistakes to fix in YNAB.",
+                explanation: "Entries to fix by hand in YNAB. Tap one to see what happened.",
                 rows: reconciliation.amends.compactMap(amendRow),
                 subtotalCents: reconciliation.totals.amendTotalCents
             ),
@@ -457,7 +500,8 @@ final class ReconcileViewModel {
                 id: .query,
                 title: "Check these yourself",
                 explanation: "YNAB entries with no counterpart in Up.",
-                rows: reconciliation.queries.compactMap(queryRow),
+                // An entry set to $0.00 (a fully repaid bill) moves no money, so there is nothing to check.
+                rows: reconciliation.queries.filter { $0.cents != 0 }.compactMap(queryRow),
                 subtotalCents: reconciliation.totals.queryTotalCents
             )
         ]
@@ -1170,8 +1214,16 @@ final class ReconcileViewModel {
         return categories.lazy.flatMap(\.categories).first { $0.id == id }
     }
 
+    /// True when the row's Up transactions were already sent, so sending it again would duplicate
+    /// them. Corrections and queries are never sent: a correction carries the id of its purchase,
+    /// which is in the log when the app entered it, but the fix in YNAB is still to be made.
     func isLocked(_ row: ActionRow) -> Bool {
-        sourceIDs(for: row).contains { pushedLog[$0] != nil }
+        switch row.kind {
+        case .add, .share:
+            sourceIDs(for: row).contains { pushedLog[$0] != nil }
+        case .amend, .query:
+            false
+        }
     }
 
     func toggleSelection(for row: ActionRow) {

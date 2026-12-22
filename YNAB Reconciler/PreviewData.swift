@@ -70,6 +70,23 @@ extension ReconcileViewModel {
         return model
     }
 
+    /// A made-up bill that the app entered in YNAB itself and a partner then repaid in full, on
+    /// screen from the start. Also behind the `-FixtureRepaidBill` launch argument.
+    static func repaidBillPreview() -> ReconcileViewModel {
+        let model = fixturePreview()
+        let upJSON = #"{"data":[{"id":"bill","attributes":{"status":"SETTLED","description":"Online Shop","rawText":null,"transactionType":"Purchase","createdAt":"2026-11-05T12:00:00+11:00","amount":{"valueInBaseUnits":-2399}}},{"id":"repay","attributes":{"status":"SETTLED","description":"$partner_handle","rawText":null,"transactionType":"Deposit","createdAt":"2026-11-09T12:00:00+11:00","amount":{"valueInBaseUnits":2399}}}]}"#
+        let ynabJSON = #"{"data":{"transactions":[{"id":"y-bill","date":"2026-11-05","amount":-23990,"payee_name":"Online Shop","category_name":"Shopping","cleared":"cleared","deleted":false}]}}"#
+        let decoder = JSONDecoder()
+        model.pushedLog = ["bill": Date()]
+        model.installFixture(
+            up: try! decoder.decode(UpResponse.self, from: Data(upJSON.utf8)).data,
+            ynab: try! decoder.decode(YNABResponse.self, from: Data(ynabJSON.utf8)).normalizedTransactions().values,
+            categories: [],
+            payees: []
+        )
+        return model
+    }
+
     static func dryRunFixturePreview() -> ReconcileViewModel {
         let model = fixturePreview()
         model.settings.dryRun = true

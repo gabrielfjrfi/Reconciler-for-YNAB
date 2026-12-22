@@ -95,6 +95,97 @@ struct EngineRulesTests {
         #expect(result.totals.identityHolds)
     }
 
+    @Test("A same-day payment to a partner beats a same-name purchase days away")
+    func partnerPaymentKeepsItsSameDayRow() throws {
+        // The bakery row records what you paid your partner for the bakery.
+        // Your own bakery purchase six days later has no row yet.
+        let up = try upTransactions([
+            bank("pay-partner", "$partner", -480, "2026-11-03"),
+            bank("bakery", "Example Bakery", -480, "2026-11-09")
+        ])
+        let ynab = try ynabTransactions([budget("y-bakery", "Example Bakery", -4800, "2026-11-03")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: .init(partners: ["$partner"]))
+
+        #expect(result.matched.map(\.upID) == ["pay-partner"])
+        #expect(result.matched.map(\.ynabID) == ["y-bakery"])
+        #expect(result.adds.map(\.upID) == ["bakery"])
+        #expect(result.queries.isEmpty)
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("At equal date gap a name match beats a payment to a partner")
+    func nameWinsOverPartnerAtEqualGap() throws {
+        let up = try upTransactions([
+            bank("a-pay-partner", "$partner", -480, "2026-11-03"),
+            bank("bakery", "Example Bakery", -480, "2026-11-03")
+        ])
+        let ynab = try ynabTransactions([budget("y-bakery", "Example Bakery", -4800, "2026-11-03")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: .init(partners: ["$partner"]))
+
+        #expect(result.matched.map(\.upID) == ["bakery"])
+        #expect(result.adds.map(\.upID) == ["a-pay-partner"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("At equal date gap a named shared cost beats a payment to a partner")
+    func sharedCostWinsOverPartnerAtEqualGap() throws {
+        let up = try upTransactions([
+            bank("dinner", "Example Diner", -4000, "2026-11-03"),
+            bank("repay", "$partner", 2000, "2026-11-04"),
+            bank("pay-partner", "$partner", -2000, "2026-11-03")
+        ])
+        let ynab = try ynabTransactions([budget("y-dinner", "Example Diner", -20000, "2026-11-03")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: .init(partners: ["$partner"]))
+
+        #expect(result.splitsInYNAB.map(\.purchaseID) == ["dinner"])
+        #expect(result.matched.isEmpty)
+        #expect(result.adds.map(\.upID) == ["pay-partner"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A payment to a partner does not jump ahead of a closer amount-only match")
+    func closerAmountOnlyMatchBeatsPartner() throws {
+        let up = try upTransactions([
+            bank("pay-partner", "$partner", -1200, "2026-11-01"),
+            bank("rent", "CommBank Savings", -1200, "2026-11-05")
+        ])
+        let ynab = try ynabTransactions([budget("y-rent", "The Gladstone", -12000, "2026-11-05")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: .init(partners: ["$partner"]))
+
+        #expect(result.matched.map(\.upID) == ["rent"])
+        #expect(result.adds.map(\.upID) == ["pay-partner"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A payment to a partner does not take a closer held-amount row")
+    func closerHeldAmountBeatsPartner() throws {
+        let up = try upTransactions([
+            bank("pay-partner", "$partner", -6000, "2026-11-05"),
+            bank("tab", "Example Bar", -6900, "2026-11-08", heldCents: -6000)
+        ])
+        let ynab = try ynabTransactions([budget("y-tab", "Example Bar", -60000, "2026-11-08")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: .init(partners: ["$partner"]))
+
+        #expect(result.amends.map(\.upID) == ["tab"])
+        #expect(result.matched.isEmpty)
+        #expect(result.adds.map(\.upID) == ["pay-partner"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("Without a partner list no outflow counts as a payment to a partner")
+    func emptyPartnerListKeepsNamesFirst() throws {
+        let up = try upTransactions([
+            bank("pay-partner", "$partner", -480, "2026-11-03"),
+            bank("bakery", "Example Bakery", -480, "2026-11-09")
+        ])
+        let ynab = try ynabTransactions([budget("y-bakery", "Example Bakery", -4800, "2026-11-03")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: .init(partners: []))
+
+        #expect(result.matched.map(\.upID) == ["bakery"])
+        #expect(result.adds.map(\.upID) == ["pay-partner"])
+        #expect(result.totals.identityHolds)
+    }
+
     @Test("Without agreeing names, amount-only matching is unchanged")
     func unrelatedNamesStillMatchOnAmount() throws {
         let up = try upTransactions([bank("rent", "CommBank Savings", -428875, "2026-11-01")])

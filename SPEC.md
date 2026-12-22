@@ -56,7 +56,7 @@ different, wrong answers — see §8.
 
 | # | Pass | Consumes |
 |---|------|----------|
-| 1a/1s | Direct match or shared cost, names agree; closest date first | one Up + one YNAB, or two Up + one YNAB |
+| 1a/1s/1p | Direct match or shared cost, names agree, or payment to a partner; closest date first | one Up + one YNAB, or two Up + one YNAB |
 | 1h | Held-amount corrections | one Up + one YNAB |
 | 1b | Direct match, amount only | one Up + one YNAB |
 | 2 | Merchant reversals | two Up |
@@ -80,15 +80,16 @@ Pass 1 runs in stages, and payee text decides only **which stage** a pair
 is tried in — it never rejects a pair, and amount and date rules are
 identical in every stage:
 
-1. **1a/1s**, one claiming stage. Every 1a candidate (a pair whose Up
-   description and YNAB payee *look alike*, below) and every 1s candidate
+1. **1a/1s/1p**, one claiming stage. Every 1a candidate (a pair whose Up
+   description and YNAB payee *look alike*, below), every 1s candidate
    (a pass 3 triple whose purchase description and YNAB payee look alike)
-   is generated from the same pool and claimed together, greedily and
-   one-to-one across all Up and YNAB ids, in order of:
-   1. ascending date gap (1a: `|up.date − ynab.date|`; 1s:
+   and every 1p candidate (a pair whose Up side is a payment to a partner,
+   see "Pass 1p") is generated from the same pool and claimed together,
+   greedily and one-to-one across all Up and YNAB ids, in order of:
+   1. ascending date gap (1a, 1p: `|up.date − ynab.date|`; 1s:
       `|purchase.date − ynab.date|`)
-   2. pairs (1a) before triples (1s) at equal gap
-   3. then each kind's own tie-breaks (1a: Up date, Up id — below; 1s:
+   2. at equal gap, 1a, then 1s, then 1p: a name match wins a tie
+   3. then each kind's own tie-breaks (1a, 1p: Up date, Up id — below; 1s:
       evenness, YNAB id, purchase id, deposit id — as pass 3).
 2. **1h** runs on what is left (see its own section).
 3. **1b** claims whatever is left on amount and date alone.
@@ -112,6 +113,20 @@ a letter or digit:
 differently from the bank (`CommBank Savings` → `The Gladstone`) still match
 in 1b. The anonymised fixtures never have agreeing names, so 1a and 1s find
 nothing there and the fixture results are unchanged.
+
+### Pass 1p — Payments to a partner
+
+When you pay a partner for something they bought, the YNAB payee is usually
+the shop, so the names can never agree. A direct match pair is a 1p candidate
+when the Up transaction is an outflow whose description contains a listed
+partner. **An empty partner list gives no 1p candidates**, unlike the inflow
+rule in §2.
+
+Being a partner is weaker evidence than a name, so when a 1p candidate's turn
+comes it is skipped if a rival explains the row at least as closely: an
+unclaimed Up transaction, not a partner's, whose date gap to the YNAB row is
+no larger and whose amount, or held amount as in 1h, equals the row's. A
+skipped payment can still match in 1b.
 
 ### Pass 1h — Held-amount corrections
 
@@ -457,6 +472,16 @@ was left as "check this yourself", the first repayment then asked to "correct"
 the stolen row to −12.50, and the second bill went to a shortlist. Claiming
 1a and 1s together by date gap gives two same-day shared costs (pass 1).
 
+**Payments to a partner against names.** You paid a partner −4.80 for bread,
+and YNAB held it the same day under the bakery's name. Six days later you
+bought something for −4.80 at that bakery yourself. The names agreed, so the
+later purchase took the row in 1a, and the payment to the partner was shown as
+"Enter in YNAB" instead of the purchase. Both are −4.80, so the balance
+identity gave no hint. Letting payments to a partner compete on date in the
+same stage (1p) fixes it. Ranking them there without the rival check would
+bring back the opposite error: a payment four days away taking a row that a
+same-day purchase matches on amount in 1b.
+
 ## 9. Defaults learned from history
 
 Two conveniences mined from already-reconciled pairs (pass 1 and pass 3
@@ -487,7 +512,7 @@ categories in the fixture.
 | `amendDays` | 3 days | pass 6 |
 | `scoreFloor` | 25 | pass 4 |
 | `shortlistSize` | 5 | pass 4 |
-| `partners` | — | passes 4 |
+| `partners` | — | passes 1p, 4, 4f, 5, 4r |
 | `heldStatus` | `cleared` | output only |
 
 ---

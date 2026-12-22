@@ -9,6 +9,8 @@ release, the section is renamed to the version and becomes the App Store
 - Corrections on purchases the app sent itself, such as a bill a partner
   repaid in full, now show under "Correct the amount" instead of "Sent to
   YNAB", and say what happened and what to change in YNAB.
+- A payment to your partner now keeps the YNAB entry closest to its date,
+  instead of losing it to a later purchase of the same amount at that shop.
 - New users see a four-page welcome tour: who the app is for, what it
   does, and what you need (a free Up token and a YNAB account). [018, 018c]
 - The Up token field and its link now say Up tokens are free. [018b]

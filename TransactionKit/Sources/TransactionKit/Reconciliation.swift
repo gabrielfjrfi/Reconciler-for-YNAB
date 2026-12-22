@@ -234,17 +234,18 @@ public struct Reconciler: Sendable {
         }
 
         // Pass 1 runs in stages. Matches and shared costs already in YNAB
-        // whose names agree go first, claimed together closest date first,
-        // then held-amount corrections, and only then pairs on amount alone.
-        // Otherwise a YNAB row holding your half of one bill is claimed by an
-        // unrelated purchase of the same amount, or by a same-merchant bill a
-        // week away (SPEC §3, §8).
+        // whose names agree go first, claimed together with payments to a
+        // partner, closest date first, then held-amount corrections, and only
+        // then pairs on amount alone. Otherwise a YNAB row holding your half
+        // of one bill is claimed by an unrelated purchase of the same amount,
+        // or by a same-merchant bill a week away (SPEC §3, §8).
         let directProgress = passProgress(.directMatches, number: 1, reporter: progress)
         let namedFirst = try matchNamedDirectAndSplits(
             up: up,
             ynab: filteredYNAB,
             tolerance: parameters.tolerance,
             reimbursementWindow: parameters.reimbursementWindow,
+            partners: parameters.partners,
             checkCancellation: checkCancellation,
             progress: directProgress
         )
@@ -507,16 +508,18 @@ private extension Reconciler {
         let remainingYNAB: [YNABTransaction]
     }
 
-    /// Pass 1a+1s: direct matches and shared costs already in YNAB whose
-    /// names agree, claimed together one-to-one across every Up and YNAB id.
-    /// Ranked by date gap (1a: Up to YNAB; 1s: purchase to YNAB), then pairs
-    /// before triples, then each kind's own tie-breaks. A same-merchant bill
-    /// a week away must not take a YNAB row that a same-day split explains.
+    /// Pass 1a+1s+1p: direct matches and shared costs already in YNAB whose
+    /// names agree, and payments to a partner, claimed together one-to-one
+    /// across every Up and YNAB id. Ranked by date gap (1a, 1p: Up to YNAB;
+    /// 1s: purchase to YNAB), then 1a, 1s, 1p, then each kind's own
+    /// tie-breaks. A same-merchant bill a week away must not take a YNAB row
+    /// that a same-day split or a same-day payment to a partner explains.
     func matchNamedDirectAndSplits(
         up: [UpTransaction],
         ynab: [YNABTransaction],
         tolerance: Int,
         reimbursementWindow: Int,
+        partners: [String],
         checkCancellation: () throws -> Void,
         progress: (Int, Int) -> Void
     ) throws -> NamedFirstResult {
@@ -537,12 +540,25 @@ private extension Reconciler {
             checkCancellation: checkCancellation,
             progress: progress
         )
+        // Pass 1p: the payee of a payment to a partner is the shop it was
+        // for, so its name can never agree. An empty partner list means "every
+        // inflow may be a repayment"; it does not make every outflow a payment
+        // to a partner.
+        let partnerPairs = partners.isEmpty ? [] : try directCandidates(
+            up: up.filter { $0.money.cents < 0 && isPartner($0, partners: partners) },
+            ynab: ynab,
+            tolerance: tolerance,
+            requireAlikeNames: false,
+            checkCancellation: checkCancellation,
+            progress: { _, _ in }
+        )
         // Each list is already in its own tie-break order; `rank` keeps that
         // order within a kind and gap.
-        enum Kind { case pair(DirectCandidate), triple(ExistingCandidate) }
+        enum Kind { case pair(DirectCandidate), triple(ExistingCandidate), partner(DirectCandidate) }
         struct Ranked { let gap: Int; let kindOrder: Int; let rank: Int; let kind: Kind }
         var ranked = pairs.enumerated().map { Ranked(gap: $1.gap, kindOrder: 0, rank: $0, kind: .pair($1)) }
             + triples.enumerated().map { Ranked(gap: $1.dateGap, kindOrder: 1, rank: $0, kind: .triple($1)) }
+            + partnerPairs.enumerated().map { Ranked(gap: $1.gap, kindOrder: 2, rank: $0, kind: .partner($1)) }
         ranked.sort {
             if $0.gap != $1.gap { return $0.gap < $1.gap }
             if $0.kindOrder != $1.kindOrder { return $0.kindOrder < $1.kindOrder }
@@ -569,6 +585,21 @@ private extension Reconciler {
                 usedUp.insert(triple.purchase.id)
                 usedUp.insert(triple.deposit.id)
                 splits.append(triple.split)
+            case .partner(let pair):
+                guard !usedUp.contains(pair.up.id), !usedYNAB.contains(pair.ynab.id) else { continue }
+                // Being a partner is weaker evidence than a name. Leave the
+                // row to 1h and 1b when something else explains it as closely.
+                let hasRival = up.contains { other in
+                    !usedUp.contains(other.id)
+                        && !isPartner(other, partners: partners)
+                        && (other.money.cents == pair.ynab.money.cents
+                            || (other.status != "HELD" && other.heldCents == pair.ynab.money.cents))
+                        && abs(other.date.days(to: pair.ynab.date)) <= pair.gap
+                }
+                guard !hasRival else { continue }
+                usedUp.insert(pair.up.id)
+                usedYNAB.insert(pair.ynab.id)
+                direct.append(pair.match)
             }
         }
         return NamedFirstResult(

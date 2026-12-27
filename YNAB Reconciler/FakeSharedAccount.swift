@@ -67,6 +67,8 @@ extension ReconcileViewModel {
         }
         settings.upAccountID = "fake-2up-spending"
         accountBalances = AccountBalances(upCents: 294_055, ynabCents: 147_475)
+        // Greengrocer has been used before; Alex hasn't, so that row still asks for a category.
+        let historyJSON = #"{"data":{"transactions":[{"id":"fake-old-1","date":"2026-12-20","amount":-61500,"payee_name":"Greengrocer","category_id":"fake-groceries","category_name":"Groceries","cleared":"cleared","deleted":false},{"id":"fake-old-2","date":"2026-12-18","amount":-24000,"payee_name":"Corner Bistro","category_id":"fake-eating-out","category_name":"Eating out","cleared":"cleared","deleted":false}]}}"#
         installFixture(
             up: try! JSONDecoder().decode(UpResponse.self, from: Data(upJSON.utf8)).data,
             ynab: [],
@@ -103,7 +105,9 @@ extension ReconcileViewModel {
                 savings("fake-ynab-holiday", "Holiday", 200_000),
                 savings("fake-ynab-rainy", "Rainy Day Fund", 500_000),
                 savings("fake-ynab-home", "Home deposit", 1_825_000)
-            ]
+            ],
+            history: try! JSONDecoder().decode(YNABResponse.self, from: Data(historyJSON.utf8))
+                .normalizedTransactions().values
         )
     }
 }

@@ -1444,8 +1444,8 @@ struct SentPurchaseCorrectionTests {
         #expect(rows(.sent, in: model).isEmpty)
         #expect(model.hasRowsNeedingAction)
         #expect(plain(row.amend?.shortInstruction) == "Delete it in YNAB, or set it to $0.00")
-        #expect(plain(row.whatHappened) == "$partner_handle repaid $23.99 on 2026-11-09, the full price of Online Shop. It cost you nothing in the end, but YNAB still has -$23.99.")
-        #expect(plain(row.whatToDo) == "In YNAB, delete the Web Store entry dated 2026-11-06 for -$23.99, or change its amount to $0.00.")
+        #expect(plain(row.whatHappened) == "$partner_handle repaid $23.99 on \(try LocalDate(isoDate: "2026-11-09").fullText), the full price of Online Shop. It cost you nothing in the end, but YNAB still has -$23.99.")
+        #expect(plain(row.whatToDo) == "In YNAB, delete the Web Store entry dated \(try LocalDate(isoDate: "2026-11-06").fullText) for -$23.99, or change its amount to $0.00.")
     }
 
     @Test func halfRepaymentOfASentBillIsACorrection() throws {
@@ -1453,8 +1453,8 @@ struct SentPurchaseCorrectionTests {
         let row = try #require(rows(.amend, in: model).first)
         #expect(rows(.sent, in: model).isEmpty)
         #expect(plain(row.amend?.shortInstruction) == "Change -$30.50 to -$15.25 in YNAB")
-        #expect(plain(row.whatHappened) == "$partner_handle repaid $15.25 on 2026-11-09, half of Online Shop. Your half is -$15.25, but YNAB still has the full -$30.50.")
-        #expect(plain(row.whatToDo) == "In YNAB, change the amount of the Web Store entry dated 2026-11-06 from -$30.50 to -$15.25.")
+        #expect(plain(row.whatHappened) == "$partner_handle repaid $15.25 on \(try LocalDate(isoDate: "2026-11-09").fullText), half of Online Shop. Your half is -$15.25, but YNAB still has the full -$30.50.")
+        #expect(plain(row.whatToDo) == "In YNAB, change the amount of the Web Store entry dated \(try LocalDate(isoDate: "2026-11-06").fullText) from -$30.50 to -$15.25.")
     }
 
     @Test func sentPurchaseSettledForAnotherAmountIsACorrection() throws {
@@ -1859,7 +1859,7 @@ struct UnmatchedRepaymentTests {
         #expect(!block.tied)
         let row = try #require(rows(.share, in: model).first { $0.id == unbandedDepositID })
         #expect(!row.isSendable)
-        #expect(row.detail == "Choose the purchase it repays")
+        #expect(row.detail == "What was this for?")
     }
 
     @Test func choosingACandidateMakesTheRowSendable() throws {

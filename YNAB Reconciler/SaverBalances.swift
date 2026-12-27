@@ -20,6 +20,28 @@ nonisolated struct SaverBalance: Identifiable, Equatable, Sendable {
     /// Nil for an unlinked Saver.
     let balances: AccountBalances?
     let status: Status
+    /// How many Savers the line adds together.
+    var saverCount = 1
+}
+
+/// The balance lines as the Reconcile screen shows them: a line of its own only for a Saver that
+/// doesn't simply match, and one line for all the rest.
+nonisolated struct SaverSummary: Equatable, Sendable {
+    let attention: [SaverBalance]
+    let matching: [SaverBalance]
+
+    init(_ balances: [SaverBalance]) {
+        attention = balances.filter { $0.status != .matches }
+        matching = balances.filter { $0.status == .matches }
+    }
+
+    /// "7 Savers match" or, beside lines that don't, "6 other Savers match". Nil when none does.
+    var matchingText: String? {
+        let count = matching.reduce(0) { $0 + $1.saverCount }
+        guard count > 0 else { return nil }
+        let other = attention.isEmpty ? "" : "other "
+        return "\(count) \(other)\(count == 1 ? "Saver matches" : "Savers match")"
+    }
 }
 
 /// A transfer row on the Reconcile screen, as far as the Saver's balance is concerned.
@@ -53,7 +75,8 @@ nonisolated enum SaverBalances {
                 status: status(
                     difference: balances.differenceCents,
                     transfers: transfers.filter { $0.ynabAccountID == account.id }
-                )
+                ),
+                saverCount: savers.count
             ))
         }
         return lines.sorted {

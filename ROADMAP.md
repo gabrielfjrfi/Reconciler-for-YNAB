@@ -14,10 +14,18 @@ milestones.
 ## After v1
 Ideas from earlier reviews, not ordered and not planned until the owner
 moves them into the table.
+- Fix to be decided: with "All accounts" chosen for Up, the app adds up every
+  Up account, Savers included, and compares that with one YNAB account, so the
+  difference includes the Savers' total. The option's name should say that it
+  adds them up, and point people whose Savers have their own YNAB accounts to
+  the single-account option.
+- The category card's title shows small instead of large, as in the mockup.
+- A Saver's "$X more in Up" already counts transfers waiting to be sent, but
+  the row doesn't say so, so it can look wrong beside the two balances.
 - Row details screen goes stale after "Use recommended match".
 - "Paired with repayment" row text is cut off.
 - Engine (pass 4r): a full repayment that also got a pass-4 shortlist stays
-  a shortlist row instead of "Correct the amount".
+  a shortlist row instead of "These amounts don't match".
 - Split picker: "Your share" sign doesn't match the row it came from.
 - In-app support link still points to GitHub Issues, not the support page.
 - Setup's plan picker: hidden checkmarks are read by VoiceOver.

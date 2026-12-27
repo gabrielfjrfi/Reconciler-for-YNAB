@@ -264,7 +264,7 @@ struct SaverLinksTests {
 
         let holiday = try addRow("fake-holiday-out", in: model)
         #expect(holiday.transfer == .linked(ynabAccountID: "fake-ynab-holiday", accountName: "Holiday"))
-        #expect(holiday.detail == "No category needed")
+        #expect(holiday.detail == "Transfer")
 
         let car = try addRow("fake-car-out", in: model)
         #expect(car.transfer == .unlinkedSaver(name: "Car"))
@@ -397,6 +397,24 @@ struct SaverBalanceTests {
         let lines = SaverBalances.compare(directory: directory, transfers: [])
         #expect(lines.map(\.name) == ["Car + Gifts"])
         #expect(lines.map(\.status) == [.matches])
+        // One line, but two Savers match.
+        #expect(SaverSummary(lines).matchingText == "2 Savers match")
+    }
+
+    @Test func matchingSaversShareOneLine() {
+        func line(_ id: String, _ status: SaverBalance.Status) -> SaverBalance {
+            SaverBalance(id: id, name: id, balances: nil, status: status)
+        }
+        let good = SaverSummary([line("a", .matches), line("b", .matches)])
+        #expect(good.attention.isEmpty)
+        #expect(good.matchingText == "2 Savers match")
+
+        let mixed = SaverSummary([line("a", .moreInUp(cents: 5)), line("b", .matchesAfterTransfers(count: 1)), line("c", .matches)])
+        #expect(mixed.attention.map(\.id) == ["a", "b"])
+        #expect(mixed.matchingText == "1 other Saver matches")
+
+        #expect(SaverSummary([line("a", .unlinked)]).matchingText == nil)
+        #expect(SaverSummary([]).matchingText == nil)
     }
 
     @Test func theFixtureShowsEveryKindInOrder() {

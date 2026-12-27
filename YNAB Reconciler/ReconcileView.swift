@@ -1,3 +1,4 @@
+import Networking
 import SwiftUI
 import TransactionKit
 
@@ -28,6 +29,7 @@ struct ReconcileView: View {
                             totals: reconciliation.totals,
                             accountBalances: model.accountBalances
                         )
+                        SaverBalanceRows(summary: SaverSummary(model.saverBalances), model: model)
                     }
                     .listRowBackground(AppTheme.featureCard.opacity(0.98))
                     if let question = model.sharedAccountQuestion {
@@ -56,7 +58,7 @@ struct ReconcileView: View {
                         }
                         .listRowBackground(AppTheme.featureCard.opacity(0.98))
                     }
-                    if model.lastRefreshHadNoDiscrepancies {
+                    if model.hasNoDiscrepancies {
                         Text("No gap between UP and YNAB.")
                             .font(.body)
                             .foregroundStyle(.white)
@@ -70,10 +72,6 @@ struct ReconcileView: View {
                         ActionGroupSection(group: group, model: model) { row in
                             RowDetailView(model: model, row: row)
                         }
-                    }
-                    let saverBalances = model.saverBalances
-                    if !saverBalances.isEmpty {
-                        SaverBalancesSection(balances: saverBalances, model: model)
                     }
                     ForEach(groups.filter { $0.id == .sent }) { group in
                         SentHistorySection(group: group)
@@ -109,7 +107,7 @@ struct ReconcileView: View {
             }
             .appListSurface()
             .toolbarBackground(.hidden, for: .tabBar)
-            .navigationTitle("Reconcile")
+            .navigationTitle(model.resultTitle)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Review") {
@@ -262,37 +260,60 @@ private struct SharedAccountCard: View {
     }
 }
 
-/// Each Saver's balance in Up beside its YNAB account. Information only: nothing here is sent.
-private struct SaverBalancesSection: View {
-    let balances: [SaverBalance]
+/// The Savers, under the balances they belong with: one line while they all match, and a line of
+/// its own for each one that doesn't. Information only: nothing here is sent.
+private struct SaverBalanceRows: View {
+    let summary: SaverSummary
     let model: ReconcileViewModel
+    @State private var isExpanded = false
 
     var body: some View {
-        Section {
-            ForEach(balances) { balance in
-                if balance.status == .unlinked {
-                    CardNavigationLink {
-                        SaverLinksView(model: model)
-                    } label: {
-                        SaverBalanceRow(balance: balance)
-                    }
-                    .accessibilityHint("Opens Saver links")
-                } else {
+        ForEach(summary.attention) { balance in
+            if balance.status == .unlinked {
+                CardNavigationLink {
+                    SaverLinksView(model: model)
+                } label: {
+                    SaverBalanceRow(balance: balance)
+                }
+                .accessibilityHint("Opens Saver links")
+            } else {
+                SaverBalanceRow(balance: balance)
+            }
+        }
+        if let text = summary.matchingText {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark")
+                        .imageScale(.small)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.green)
+                    Text(text)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                }
+                .font(.subheadline)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(isExpanded ? "Hides their balances" : "Shows their balances")
+            .accessibilityAddTraits(.isButton)
+
+            if isExpanded {
+                ForEach(summary.matching) { balance in
                     SaverBalanceRow(balance: balance)
                 }
             }
-        } header: {
-            HStack {
-                Text("Savers")
-                Text("\(balances.count)")
-                    .foregroundStyle(.secondary)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-        } footer: {
-            Text("Balances now, in Up and in YNAB.")
         }
-        .appCardRows()
     }
 }
 
@@ -806,7 +827,7 @@ private struct SentHistoryRow: View {
                     .truncationMode(.tail)
                     .layoutPriority(1)
                 Spacer()
-                Text(verbatim: Money(cents: row.balanceEffectCents).dollars)
+                Text(verbatim: Money(cents: row.balanceEffectCents).signedDollars)
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.86))
             }
@@ -816,7 +837,7 @@ private struct SentHistoryRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             HStack {
-                Text(row.date.description)
+                Text(row.date.entryText())
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -883,142 +904,97 @@ private struct ActionGroupHeader: View {
 }
 
 private struct ActionRowContainer<Destination: View>: View {
+    /// Where a tap on the entry goes: to whatever it still needs, else to its details.
+    private enum Target {
+        case details
+        case category
+        case purchase
+        case saverLink
+    }
+
     let row: ActionRow
     let model: ReconcileViewModel
     @ViewBuilder let destination: () -> Destination
+    @State private var isShowingDetails = false
+    @State private var isChoosingCategory = false
     @State private var isChoosingPurchase = false
     @State private var isLinkingSaver = false
 
-    /// A correction is read out with its reason and fix, since that is what the row is for.
-    private var detailsLabel: String {
-        guard let amend = row.amend else { return "View details for \(row.title)" }
-        return "\(row.title), \(row.detail), \(amend.shortInstruction)"
+    private var target: Target {
+        if case .unlinkedSaver = row.transfer { return .saverLink }
+        if row.isSendable {
+            // A linked transfer has no category to choose.
+            return row.transfer == nil && model.draft(for: row).categoryID == nil ? .category : .details
+        }
+        // A repayment with no purchase chosen can't be sent. Corrections and queries can't
+        // either, but their details explain what to do in YNAB.
+        return row.kind == .share ? .purchase : .details
     }
 
     var body: some View {
-        let locked = model.isLocked(row)
-        let isLinkedTransfer = if case .linked = row.transfer { true } else { false }
-        let saverLinkRequired = if case .unlinkedSaver = row.transfer { true } else { false }
-        let categoryRequired = row.isSendable && !isLinkedTransfer && model.draft(for: row).categoryID == nil
-        // Corrections and queries can't be sent, but their detail screen explains what to do in YNAB.
-        let readOnlyDetail = row.kind == .amend || row.kind == .query
-        // A repayment with no purchase chosen opens the split picker directly.
-        let purchaseRequired = row.kind == .share && !row.isSendable
-
-        HStack(alignment: .top, spacing: 12) {
-            if row.isSendable && !locked {
-                SendSelectionButton(model: model, row: row)
-                    .padding(.top, 2)
+        let suggestion = model.suggestedCategory(for: row)
+        HStack(alignment: .center, spacing: 12) {
+            if row.isSendable {
+                SendSelectionButton(model: model, row: row, suggestion: suggestion)
+            } else if row.kind == .add || row.kind == .share {
+                // No button yet, but the name stays in line with the rows that have one.
+                // A hidden circle, so the space grows with the text size as the button does.
+                Image(systemName: "circle")
+                    .imageScale(.large)
+                    .frame(minWidth: 32, minHeight: 44)
+                    .hidden()
             }
-
-            if row.isSendable || readOnlyDetail {
-                CardNavigationLink(destination: destination) {
-                    ActionRowLabel(
-                        row: row,
-                        status: categoryRequired ? .categoryRequired : .none
-                    )
-                }
-                .accessibilityLabel(detailsLabel)
-                .accessibilityHint("Opens transaction details")
-            } else if purchaseRequired {
-                Button {
-                    isChoosingPurchase = true
-                } label: {
-                    ActionRowLabel(row: row, status: .purchaseRequired)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Choose the purchase for \(row.title)")
-                .accessibilityHint("Opens the ranked purchases this repayment could belong to")
-            } else if saverLinkRequired {
-                Button {
-                    isLinkingSaver = true
-                } label: {
-                    ActionRowLabel(row: row, status: .saverLinkRequired)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Link the Saver for \(row.title)")
-                .accessibilityHint("Opens Saver links")
-            } else {
-                ActionRowLabel(row: row, status: .none)
+            Button(action: open) {
+                ActionRowLabel(row: row, line: line(suggestion: suggestion))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-
-            if row.isSendable && !locked {
-                HStack(spacing: 0) {
-                    Divider()
-
-                    if categoryRequired {
-                        CategorySelectionLink(model: model, row: row)
-                    } else {
-                        DetailsChevronLink(
-                            title: row.title,
-                            destination: destination
-                        )
-                    }
-                }
-            } else if readOnlyDetail {
-                HStack(spacing: 0) {
-                    Divider()
-                    DetailsChevronLink(
-                        title: row.title,
-                        destination: destination
-                    )
-                }
-            } else if purchaseRequired {
-                HStack(spacing: 0) {
-                    Divider()
-                    RequiredActionChevron(
-                        label: "Choose the purchase for \(row.title)",
-                        hint: "Opens the ranked purchases this repayment could belong to"
-                    ) {
-                        isChoosingPurchase = true
-                    }
-                }
-            } else if saverLinkRequired {
-                HStack(spacing: 0) {
-                    Divider()
-                    RequiredActionChevron(
-                        label: "Link the Saver for \(row.title)",
-                        hint: "Opens Saver links"
-                    ) {
-                        isLinkingSaver = true
-                    }
-                }
-            }
+            .buttonStyle(.plain)
+            .accessibilityHint(hint)
+        }
+        .navigationDestination(isPresented: $isShowingDetails) {
+            destination()
         }
         .navigationDestination(isPresented: $isLinkingSaver) {
             SaverLinksView(model: model)
+        }
+        .sheet(isPresented: $isChoosingCategory) {
+            CategoryPickerView(model: model, row: row)
         }
         .sheet(isPresented: $isChoosingPurchase) {
             SplitPickerView(model: model, depositID: row.id)
         }
     }
-}
 
-/// The orange chevron on a row that needs a purchase or a Saver link; laid out like
-/// `CategorySelectionLink`.
-private struct RequiredActionChevron: View {
-    let label: String
-    let hint: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "chevron.right")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.orange)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
+    private func open() {
+        switch target {
+        case .details: isShowingDetails = true
+        case .category: isChoosingCategory = true
+        case .purchase: isChoosingPurchase = true
+        case .saverLink: isLinkingSaver = true
         }
-        .buttonStyle(.plain)
-        .frame(minWidth: 52, maxWidth: 52, minHeight: 44, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .clipped()
-        .accessibilityLabel(label)
-        .accessibilityHint(hint)
+    }
+
+    private var hint: LocalizedStringKey {
+        switch target {
+        case .details: "Opens transaction details"
+        case .category: "Opens the YNAB category list"
+        case .purchase: "Opens the ranked purchases this repayment could belong to"
+        case .saverLink: "Opens Saver links"
+        }
+    }
+
+    private func line(suggestion: YNABCategory?) -> ActionRowLabel.Line {
+        switch target {
+        case .purchase, .saverLink:
+            return .needed(row.detail)
+        case .category:
+            if let suggestion { return .suggested(suggestion.name) }
+            return .needed("Choose a category")
+        case .details:
+            if row.kind == .query { return .settled(row.ynabEntry?.category ?? "No category") }
+            return .settled(model.draft(for: row).categoryName ?? row.detail)
+        }
     }
 }
 
@@ -1042,66 +1018,13 @@ private struct CardNavigationLink<Destination: View, Label: View>: View {
     }
 }
 
-private struct DetailsChevronLink<Destination: View>: View {
-    let title: String
-    @ViewBuilder let destination: () -> Destination
-    @State private var isPresented = false
-
-    var body: some View {
-        Button {
-            isPresented = true
-        } label: {
-            Image(systemName: "chevron.right")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .frame(minWidth: 52, maxWidth: 52, minHeight: 44, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .clipped()
-        .accessibilityLabel("View details for \(title)")
-        .accessibilityHint("Opens transaction details")
-        .navigationDestination(isPresented: $isPresented) {
-            destination()
-        }
-    }
-}
-
-private struct CategorySelectionLink: View {
-    let model: ReconcileViewModel
-    let row: ActionRow
-    @State private var isPresented = false
-
-    var body: some View {
-        Button {
-            isPresented = true
-        } label: {
-            Image(systemName: "chevron.right")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.orange)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .frame(minWidth: 52, maxWidth: 52, minHeight: 44, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .clipped()
-        .accessibilityLabel("Choose a category for \(row.title)")
-        .accessibilityHint("Opens the YNAB category list")
-        .navigationDestination(isPresented: $isPresented) {
-            CategoryPickerView(model: model, row: row)
-        }
-    }
-}
-
 private struct SendSelectionButton: View {
     let model: ReconcileViewModel
     let row: ActionRow
+    let suggestion: YNABCategory?
 
     var body: some View {
-        let blocked = !model.isReadyToSend(row)
+        let blocked = !model.isReadyToSend(row) && suggestion == nil
         let logUnavailable = model.pushedLogNeedsReset
         let selected = model.selectedRowIDs.contains(row.id)
         Button {
@@ -1109,124 +1032,120 @@ private struct SendSelectionButton: View {
         } label: {
             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                 .imageScale(.large)
+                .foregroundStyle(suggestion == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(AppTheme.standout))
+                .frame(minWidth: 32, minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(blocked || logUnavailable)
-        .accessibilityLabel(
-            logUnavailable ? "Cannot select; pushed log must be reset" :
-                blocked ? "Cannot select; category required" :
-                selected ? "Remove from send selection" : "Include in send selection"
-        )
+        .accessibilityLabel(label(blocked: blocked, logUnavailable: logUnavailable, selected: selected))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func label(blocked: Bool, logUnavailable: Bool, selected: Bool) -> String {
+        if logUnavailable { return "Cannot select; pushed log must be reset" }
+        if let suggestion { return "Confirm \(suggestion.name) for \(row.title)" }
+        if blocked { return "Cannot select \(row.title); choose a category first" }
+        return selected ? "Remove \(row.title) from send selection" : "Include \(row.title) in send selection"
     }
 }
 
+/// An entry: its name and category on the left, its amount and date on the right.
 private struct ActionRowLabel: View {
-    enum Status {
-        case none
-        case categoryRequired
-        case purchaseRequired
-        case saverLinkRequired
-        case sent
+    enum Line {
+        /// A category, or what the row is.
+        case settled(String)
+        /// The payee's usual category, until the person confirms it.
+        case suggested(String)
+        /// What the entry still needs from the person.
+        case needed(String)
     }
 
     let row: ActionRow
-    let status: Status
+    let line: Line
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    var body: some View {
-        // At accessibility sizes the name wraps above the amount; side by side it is cut to "…".
-        let isLargeText = dynamicTypeSize.isAccessibilitySize
-        let titleLayout = isLargeText
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-        let statusLayout = isLargeText
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .lastTextBaseline))
+    /// Entries to make are signed. For the other groups the amount is a correction, where a
+    /// plus sign would look like money in.
+    private var amount: String {
+        let money = Money(cents: row.balanceEffectCents)
+        return row.kind == .add || row.kind == .share ? money.signedDollars : money.dollars
+    }
 
-        VStack(alignment: .leading, spacing: 4) {
-            titleLayout {
+    var body: some View {
+        // At accessibility sizes the amount goes under the name; side by side neither fits.
+        let isLargeText = dynamicTypeSize.isAccessibilitySize
+        let layout = isLargeText
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+
+        layout {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(row.title)
-                    .font(.body)
                     // Two lines, so "Transfer to Holiday" keeps the name that matters.
                     .lineLimit(isLargeText ? nil : 2)
-                    .truncationMode(.tail)
-                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
-                if !isLargeText {
-                    Spacer()
-                }
-                Text(verbatim: Money(cents: row.balanceEffectCents).dollars)
-                    .font(.body.monospacedDigit())
-                    // At accessibility sizes a long amount shrinks rather than widening the row.
-                    .lineLimit(1)
-                    .minimumScaleFactor(isLargeText ? 0.5 : 1)
-                    .fixedSize(horizontal: !isLargeText, vertical: false)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if row.transfer != nil {
-                    Image(systemName: "arrow.left.arrow.right")
-                        .imageScale(.small)
-                        .accessibilityHidden(true)
-                }
-                Text(row.detail)
-                    .lineLimit(isLargeText ? nil : 1)
-                    .truncationMode(.tail)
-                    .multilineTextAlignment(.leading)
-            }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            if let amend = row.amend {
-                Text(amend.shortInstruction)
+                secondLine
                     .font(.subheadline)
-                    .multilineTextAlignment(.leading)
+                    .lineLimit(isLargeText ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
+                if let amend = row.amend {
+                    Text(amend.shortInstruction)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            statusLayout {
-                Text(row.date.description)
-                    .font(.caption)
+            .multilineTextAlignment(.leading)
+            if !isLargeText {
+                Spacer(minLength: 0)
+            }
+            VStack(alignment: isLargeText ? .leading : .trailing, spacing: 4) {
+                Text(verbatim: amount)
+                    .font(.body.monospacedDigit())
+                    .lineLimit(1)
+                    // At accessibility sizes a long amount shrinks rather than widening the row.
+                    .minimumScaleFactor(isLargeText ? 0.5 : 1)
+                Text(row.date.entryText())
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(isLargeText ? 0.5 : 1)
-                if !isLargeText {
-                    Spacer()
-                }
-                switch status {
-                case .none:
-                    EmptyView()
-                case .categoryRequired:
-                    Text("Category required")
-                        .font(.caption)
-                        .fontWeight(.medium)
-                        .foregroundStyle(.orange)
-                case .purchaseRequired:
-                    Text("Purchase required")
-                        .font(.caption)
-                        .fontWeight(.medium)
-                        .foregroundStyle(.orange)
-                case .saverLinkRequired:
-                    Text("Link Saver")
-                        .font(.caption)
-                        .fontWeight(.medium)
-                        .foregroundStyle(.orange)
-                case .sent:
-                    Label("Sent", systemImage: "lock.fill")
-                        .font(.caption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.green)
-                        .accessibilityLabel("Transaction sent")
-                }
             }
+            .fixedSize(horizontal: !isLargeText, vertical: false)
         }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            [row.title, row.detail, row.amend?.shortInstruction, row.date.description]
+            [row.title, spokenLine, row.amend?.shortInstruction, row.date.entryText()]
                 .compactMap { $0 }
                 .joined(separator: ", ")
         )
-        .accessibilityValue(Money(cents: row.balanceEffectCents).dollars)
+        .accessibilityValue(amount)
+    }
+
+    @ViewBuilder
+    private var secondLine: some View {
+        switch line {
+        case let .settled(text):
+            Text(text)
+                .foregroundStyle(.secondary)
+        case let .suggested(text):
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Image(systemName: "sparkle")
+                    .imageScale(.small)
+                Text(text)
+            }
+            .foregroundStyle(AppTheme.suggestion)
+        case let .needed(text):
+            Text(text)
+                .foregroundStyle(AppTheme.standout)
+        }
+    }
+
+    private var spokenLine: String {
+        switch line {
+        case let .settled(text), let .needed(text): text
+        case let .suggested(text): "Suggested category: \(text)"
+        }
     }
 }
 

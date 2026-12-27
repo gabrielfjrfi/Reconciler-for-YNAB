@@ -75,6 +75,11 @@ extension Money {
         "\(cents < 0 ? "-" : "")$\(Money(cents: abs(cents)).formatted)"
     }
 
+    /// `dollars` with a plus sign for money coming in, for entries still to be made.
+    var signedDollars: String {
+        cents > 0 ? "+\(dollars)" : dollars
+    }
+
     /// `dollars` for use inside a sentence: a word joiner keeps the minus sign on the same line
     /// as its amount when the text wraps.
     var dollarsInText: String {
@@ -187,10 +192,10 @@ struct ActionRow: Identifiable, Equatable {
             return "\(title) was pending at \(Money(cents: heldCents).dollarsInText), then settled at \(corrected). YNAB still has \(current)."
         case let .repaidHalf(repayment):
             let paid = Money(cents: repayment.cents).dollarsInText
-            return "\(repayment.description) repaid \(paid) on \(repayment.date.description), half of \(title). Your half is \(corrected), but YNAB still has the full \(current)."
+            return "\(repayment.description) repaid \(paid) on \(repayment.date.fullText), half of \(title). Your half is \(corrected), but YNAB still has the full \(current)."
         case let .repaidInFull(repayment):
             let paid = Money(cents: repayment.cents).dollarsInText
-            return "\(repayment.description) repaid \(paid) on \(repayment.date.description), the full price of \(title). It cost you nothing in the end, but YNAB still has \(current)."
+            return "\(repayment.description) repaid \(paid) on \(repayment.date.fullText), the full price of \(title). It cost you nothing in the end, but YNAB still has \(current)."
         }
     }
 
@@ -200,7 +205,7 @@ struct ActionRow: Identifiable, Equatable {
         let current = Money(cents: amend.currentCents).dollarsInText
         let corrected = Money(cents: amend.correctedCents).dollarsInText
         let payee = ynabEntry.map { $0.payee.isEmpty ? "No payee" : $0.payee } ?? title
-        let entry = "the \(payee) entry dated \((ynabEntry?.date ?? date).description)"
+        let entry = "the \(payee) entry dated \((ynabEntry?.date ?? date).fullText)"
         if case .repaidInFull = amend.cause {
             return "In YNAB, delete \(entry) for \(current), or change its amount to \(corrected)."
         }
@@ -374,6 +379,8 @@ final class ReconcileViewModel {
     private struct RefreshOutput: Sendable {
         let up: [UpTransaction]
         let ynab: [YNABTransaction]
+        /// Older entries of the same account, for category suggestions only.
+        let history: [YNABTransaction]
         let categories: YNABCategoryList
         let payees: [String]
         let upAccounts: [UpAccountSummary]
@@ -457,7 +464,6 @@ final class ReconcileViewModel {
     /// True while YNAB is read again, just before sending.
     private(set) var isCheckingYNAB = false
     var sendResultMessage: String?
-    var lastRefreshHadNoDiscrepancies = false
     /// The start date used by the last successful refresh; the caption describes those results.
     private(set) var reconciledStartDate: Date?
     /// The start date of the results on screen. Kept when a later refresh fails.
@@ -488,6 +494,8 @@ final class ReconcileViewModel {
     private var automaticStartDate: Date
     private var upTransactions: [UpTransaction] = []
     private var ynabTransactions: [YNABTransaction] = []
+    /// How each payee is usually categorised. Never reaches the engine.
+    private(set) var categoryHabits = CategoryHabits.none
     private var splitDecisions: [String: SplitDecision] = [:]
     private let defaults: UserDefaults
     private let credentials: any CredentialStore
@@ -650,14 +658,14 @@ final class ReconcileViewModel {
             ),
             ActionGroup(
                 id: .amend,
-                title: "Correct the amount",
+                title: "These amounts don't match",
                 explanation: "Entries to fix by hand in YNAB. Tap one to see what happened.",
                 rows: reconciliation.amends.compactMap(amendRow),
                 subtotalCents: reconciliation.totals.amendTotalCents
             ),
             ActionGroup(
                 id: .query,
-                title: "Check these yourself",
+                title: "In YNAB, but not in Up",
                 explanation: "YNAB entries with no counterpart in Up.",
                 // An entry set to $0.00 (a fully repaid bill) moves no money, so there is nothing to check.
                 rows: reconciliation.queries.filter { $0.cents != 0 }.compactMap(queryRow),
@@ -703,13 +711,36 @@ final class ReconcileViewModel {
         selectedSendCount > 0 && balanceWarning == nil
     }
 
+    /// Nothing left to sort and the balances agree: the title, the line under the balances and the
+    /// confetti all follow this one rule.
     var hasNoDiscrepancies: Bool {
         guard let reconciliation,
               reconciliation.totals.gapCents == 0,
+              shownDifferenceCents == 0,
               balanceWarning == nil else { return false }
-        return actionGroups
-            .filter { $0.id != .sent }
-            .allSatisfy(\.rows.isEmpty)
+        return rowsToSortCount == 0
+    }
+
+    /// The difference as the balances card shows it.
+    private var shownDifferenceCents: Int? {
+        accountBalances?.differenceCents ?? reconciliation?.totals.gapCents
+    }
+
+    private var rowsToSortCount: Int {
+        actionGroups.filter { $0.id != .sent }.reduce(0) { $0 + $1.rows.count }
+    }
+
+    /// The large title of the Reconcile screen: the answer the person opened the app for.
+    var resultTitle: String {
+        guard reconciliation != nil, let difference = shownDifferenceCents else { return "Reconcile" }
+        let toSort = rowsToSortCount
+        if toSort > 0 { return "\(toSort) to sort" }
+        guard balanceWarning == nil else { return "Reconcile" }
+        if hasNoDiscrepancies { return "Reconciled" }
+        // The balances are from before the send, so what was just sent still shows as a difference.
+        let sent = actionGroups.first { $0.id == .sent }?.subtotalCents ?? 0
+        if sent != 0, difference == sent { return "All sent" }
+        return difference == 0 ? "Reconcile" : "\(Money(cents: abs(difference)).dollars) apart"
     }
 
     /// True when the start date differs from the automatic 1st of the month.
@@ -1190,6 +1221,9 @@ final class ReconcileViewModel {
         let upAccountID = settings.upAccountID.isEmpty ? nil : settings.upAccountID
         let startDate = settings.startDate
         let since = localDate(from: startDate)
+        // A year of entries covers yearly bills; an earlier start date needs no more than itself.
+        let yearAgo = Calendar.current.date(byAdding: .year, value: -1, to: Date()) ?? startDate
+        let historySince = min(since, localDate(from: yearAgo))
         let timeZone = TimeZone.current
         let parameters = reconciliationParameters
         let saverLinks = self.saverLinks
@@ -1208,6 +1242,7 @@ final class ReconcileViewModel {
                     accountID: accountID,
                     upAccountID: upAccountID,
                     since: since,
+                    historySince: historySince,
                     timeZone: timeZone,
                     parameters: parameters,
                     saverLinks: saverLinks,
@@ -1227,8 +1262,8 @@ final class ReconcileViewModel {
                 upAccounts = output.upAccounts
                 ynabAccounts = output.ynabAccounts
                 accountBalances = output.accountBalances
+                learnCategories(from: output.history)
                 installReconciliation(output.reconciliation)
-                lastRefreshHadNoDiscrepancies = hasNoDiscrepancies
                 lastRefreshDate = Date()
                 reconciledStartDate = startDate
                 resultsStartDate = startDate
@@ -1376,6 +1411,43 @@ final class ReconcileViewModel {
             && row.transfer == nil
     }
 
+    private func learnCategories(from history: [YNABTransaction]) {
+        let selectable = categories.flatMap(\.categories) + [readyToAssign].compactMap { $0 }
+        categoryHabits = CategoryHabits(transactions: history, selectableIDs: Set(selectable.map(\.id)))
+    }
+
+    /// The category last used for this row's payee, while the row has none. It is only shown:
+    /// the person confirms it with the row's radio button, or chooses another.
+    func suggestedCategory(for row: ActionRow) -> YNABCategory? {
+        guard row.isSendable, row.transfer == nil, !isLocked(row), draft(for: row).categoryID == nil else {
+            return nil
+        }
+        return usualCategories(for: row).first
+    }
+
+    /// Up to three categories for the top of the picker: those used for this payee or, for a
+    /// payee that is new, the ones used most. Ready to Assign has its own section there.
+    func suggestedCategories(for row: ActionRow) -> [YNABCategory] {
+        var suggestions = usualCategories(for: row)
+        if suggestions.isEmpty, row.balanceEffectCents < 0 {
+            suggestions = categoryHabits.mostUsedCategoryIDs.compactMap { selectableCategory(id: $0, for: row) }
+        }
+        return Array(suggestions.filter { $0.id != readyToAssign?.id }.prefix(3))
+    }
+
+    private func usualCategories(for row: ActionRow) -> [YNABCategory] {
+        categoryHabits.categoryIDs(forPayee: draft(for: row).payee)
+            .compactMap { selectableCategory(id: $0, for: row) }
+    }
+
+    /// Nil for Ready to Assign on a row that isn't money in.
+    private func selectableCategory(id: String, for row: ActionRow) -> YNABCategory? {
+        if let readyToAssign, readyToAssign.id == id {
+            return offersReadyToAssign(for: row) ? readyToAssign : nil
+        }
+        return categories.lazy.flatMap(\.categories).first { $0.id == id }
+    }
+
     func setCategory(_ category: YNABCategory?, for row: ActionRow) {
         // A transfer has no category.
         guard row.transfer == nil else { return }
@@ -1422,10 +1494,14 @@ final class ReconcileViewModel {
         return draft(for: row).categoryID != nil
     }
 
+    /// Ticks or unticks a row. On a row with a suggested category, this confirms the suggestion.
     func toggleSelection(for row: ActionRow) {
-        guard balanceWarning == nil,
-              !pushedLogNeedsReset,
-              isReadyToSend(row) else { return }
+        guard balanceWarning == nil, !pushedLogNeedsReset else { return }
+        if let suggestion = suggestedCategory(for: row) {
+            setCategory(suggestion, for: row)
+            return
+        }
+        guard isReadyToSend(row) else { return }
         if selectedRowIDs.contains(row.id) {
             selectedRowIDs.remove(row.id)
         } else {
@@ -1747,7 +1823,8 @@ final class ReconcileViewModel {
         partnerHandles: String = "$partner_handle",
         readyToAssign: YNABCategory? = nil,
         upAccounts: [UpAccountSummary] = [],
-        ynabAccounts: [YNABAccountSummary] = []
+        ynabAccounts: [YNABAccountSummary] = [],
+        history: [YNABTransaction]? = nil
     ) {
         upTransactions = up
         ynabTransactions = ynab
@@ -1756,6 +1833,7 @@ final class ReconcileViewModel {
         self.readyToAssign = readyToAssign
         self.upAccounts = upAccounts
         self.ynabAccounts = ynabAccounts
+        learnCategories(from: history ?? ynab)
         settings.ynabPlanID = "fixture-plan"
         settings.ynabAccountID = "fixture-account"
         settings.partnerHandles = partnerHandles
@@ -1794,6 +1872,7 @@ final class ReconcileViewModel {
         accountID: String,
         upAccountID: String?,
         since: LocalDate,
+        historySince: LocalDate,
         timeZone: TimeZone,
         parameters: ReconciliationParameters,
         saverLinks: [String: SaverLink],
@@ -1826,6 +1905,10 @@ final class ReconcileViewModel {
             async let fetchedYNAB = ynabCall {
                 try await ynabClient.fetchTransactions(planID: planID, accountID: accountID, since: since)
             }
+            // Suggestions are a convenience, so a failure here never fails the refresh. No cache:
+            // this must not replace the cached entries being reconciled.
+            async let fetchedHistory = try? await YNABClient(token: ynabToken, httpClient: httpClient)
+                .fetchTransactions(planID: planID, accountID: accountID, since: historySince)
             async let fetchedCategories = ynabCall { try await ynabClient.fetchCategories(planID: planID) }
             async let fetchedPayees = ynabCall { try await ynabClient.fetchPayees(planID: planID) }
             async let fetchedUpAccounts = upClient.fetchAccounts()
@@ -1840,6 +1923,7 @@ final class ReconcileViewModel {
                 fetchedPayees
             )
             let (upAccounts, ynabAccounts) = try await (fetchedUpAccounts, fetchedYNABAccounts)
+            let history = await fetchedHistory ?? ynab
             // The links depend on which YNAB accounts are open now.
             var parameters = parameters
             let directory = SaverDirectory(
@@ -1866,6 +1950,7 @@ final class ReconcileViewModel {
             return RefreshOutput(
                 up: up,
                 ynab: ynab,
+                history: history,
                 categories: categories,
                 payees: payeeNames,
                 upAccounts: upAccounts,
@@ -1948,7 +2033,7 @@ final class ReconcileViewModel {
                 ynabAccountID: accountID,
                 accountName: saverDirectory.ynabAccountName(id: accountID) ?? "Saver"
             )
-            detail = "No category needed"
+            detail = "Transfer"
         } else if case let .unlinkedSaver(name) = saverDirectory.move(to: transaction.transferAccountID) {
             transfer = .unlinkedSaver(name: name)
             detail = "This Saver isn't linked yet"
@@ -1979,7 +2064,7 @@ final class ReconcileViewModel {
         } else if block.tied {
             detail = "Two purchases fit equally. Choose one."
         } else {
-            detail = "Choose the purchase it repays"
+            detail = "What was this for?"
         }
         return ActionRow(
             id: block.depositID,

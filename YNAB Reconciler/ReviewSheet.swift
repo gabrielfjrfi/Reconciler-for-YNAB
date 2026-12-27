@@ -139,20 +139,20 @@ private struct ReviewTransactionRow: View {
             HStack(alignment: .firstTextBaseline) {
                 ReviewRowDescription(payee: row.payee, category: row.category, date: row.date, note: note)
                 Spacer()
-                Text(verbatim: Money(cents: row.cents).dollars)
+                Text(verbatim: Money(cents: row.cents).signedDollars)
                     .font(.body.monospacedDigit())
             }
             VStack(alignment: .leading, spacing: 4) {
                 ReviewRowDescription(payee: row.payee, category: row.category, date: row.date, note: note)
-                Text(verbatim: Money(cents: row.cents).dollars)
+                Text(verbatim: Money(cents: row.cents).signedDollars)
                     .font(.body.monospacedDigit())
             }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
-            [row.date.description, row.payee, row.category, note].compactMap { $0 }.joined(separator: ", ")
+            [row.payee, row.category, row.date.entryText(), note].compactMap { $0 }.joined(separator: ", ")
         )
-        .accessibilityValue(Money(cents: row.cents).dollars)
+        .accessibilityValue(Money(cents: row.cents).signedDollars)
     }
 }
 
@@ -165,11 +165,8 @@ private struct ReviewRowDescription: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(payee)
-            Text(category)
+            Text("\(category) · \(date.entryText())")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text(date.description)
-                .font(.caption)
                 .foregroundStyle(.secondary)
             if let note {
                 Text(note)

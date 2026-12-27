@@ -7,6 +7,7 @@ struct RowDetailView: View {
     let row: ActionRow
     @State private var payee: String
     @State private var suggestions: [String] = []
+    @State private var isChoosingCategory = false
 
     init(model: ReconcileViewModel, row: ActionRow) {
         self.model = model
@@ -37,7 +38,7 @@ struct RowDetailView: View {
         return Form {
             Group {
                 Section("Transaction") {
-                    LabeledContent("Date", value: row.date.description)
+                    LabeledContent("Date", value: row.date.entryText())
                     LabeledContent("Amount") {
                         Text(verbatim: Money(cents: row.balanceEffectCents).dollars)
                     }
@@ -107,7 +108,8 @@ struct RowDetailView: View {
             .appCardRows()
         }
         .appListSurface()
-        .navigationTitle("Correct the amount")
+        .navigationTitle("These amounts don't match")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var queryForm: some View {
@@ -132,14 +134,15 @@ struct RowDetailView: View {
             .appCardRows()
         }
         .appListSurface()
-        .navigationTitle("Check this entry")
+        .navigationTitle("In YNAB, but not in Up")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// Date, payee, category and current amount of the YNAB entry.
     @ViewBuilder
     private var ynabEntryRows: some View {
         if let entry = row.ynabEntry {
-            LabeledContent("Date", value: entry.date.description)
+            LabeledContent("Date", value: entry.date.entryText())
             LabeledContent("Payee", value: entry.payee.isEmpty ? "No payee" : entry.payee)
             LabeledContent("Category", value: entry.category ?? "No category")
             LabeledContent("Current amount") {
@@ -155,7 +158,7 @@ struct RowDetailView: View {
         Form {
             Group {
                 Section("Transaction") {
-                LabeledContent("Date", value: row.date.description)
+                LabeledContent("Date", value: row.date.entryText())
                 LabeledContent("Amount") {
                     Text(verbatim: Money(cents: row.balanceEffectCents).dollars)
                 }
@@ -169,6 +172,8 @@ struct RowDetailView: View {
                         Label("Review split match", systemImage: "arrow.triangle.branch")
                     }
                     .accessibilityHint("Opens the ranked split candidates")
+                } footer: {
+                    Text(row.detail)
                 }
             }
 
@@ -191,16 +196,26 @@ struct RowDetailView: View {
             }
 
                 Section {
-                    NavigationLink {
-                        CategoryPickerView(model: model, row: row)
+                    Button {
+                        isChoosingCategory = true
                     } label: {
-                        LabeledContent("Category") {
-                            Text(model.draft(for: row).categoryName ?? "Required")
-                                .foregroundStyle(
-                                    model.draft(for: row).categoryID == nil ? .red : .secondary
-                                )
+                        HStack(spacing: 10) {
+                            LabeledContent("Category") {
+                                Text(model.draft(for: row).categoryName ?? "Choose a category")
+                                    .foregroundStyle(
+                                        model.draft(for: row).categoryID == nil
+                                            ? AnyShapeStyle(AppTheme.standout)
+                                            : AnyShapeStyle(.secondary)
+                                    )
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
                         }
+                        .contentShape(Rectangle())
                     }
+                    .foregroundStyle(.primary)
                     .accessibilityHint("Choose a category from the YNAB category list")
                 } footer: {
                     Text("A category must be selected from YNAB. Typed category names are not accepted.")
@@ -210,6 +225,9 @@ struct RowDetailView: View {
         }
         .appListSurface()
         .navigationTitle("Transaction details")
+        .sheet(isPresented: $isChoosingCategory) {
+            CategoryPickerView(model: model, row: row)
+        }
     }
 
     private func updateSuggestions(for query: String) {
@@ -223,6 +241,7 @@ struct RowDetailView: View {
     }
 }
 
+/// The category card: slides up over the list, titled with the entry it is for.
 struct CategoryPickerView: View {
     let model: ReconcileViewModel
     let row: ActionRow
@@ -237,6 +256,35 @@ struct CategoryPickerView: View {
     }
 
     var body: some View {
+        NavigationStack {
+            categoryList
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { dismiss() }
+                            .foregroundStyle(.white)
+                    }
+                    // The standard subtitle is tinted, which is hard to read on the gradient.
+                    ToolbarItem(placement: .largeSubtitle) {
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.white)
+                    }
+                    ToolbarItem(placement: .subtitle) {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.white)
+                    }
+                }
+        }
+        .presentationDetents([.fraction(0.82), .large])
+        .presentationBackground { AppGradientBackground() }
+    }
+
+    private var subtitle: String {
+        "\(Money(cents: row.balanceEffectCents).signedDollars) · \(row.date.entryText())"
+    }
+
+    private var categoryList: some View {
         List {
             Group {
                 if let readyToAssign = visibleReadyToAssign {
@@ -247,6 +295,18 @@ struct CategoryPickerView: View {
                             .accessibilityAddTraits(.isHeader)
                     } footer: {
                         Text("Only shown for money coming in.")
+                    }
+                }
+                let suggestions = searchText.isEmpty ? model.suggestedCategories(for: row) : []
+                if !suggestions.isEmpty {
+                    Section {
+                        ForEach(suggestions, id: \.id) { category in
+                            categoryButton(category)
+                        }
+                    } header: {
+                        Text("Suggested")
+                            .foregroundStyle(AppTheme.standout)
+                            .accessibilityAddTraits(.isHeader)
                     }
                 }
                 ForEach(visibleGroups, id: \.id) { group in
@@ -263,8 +323,14 @@ struct CategoryPickerView: View {
             .appCardRows()
         }
         .appListSurface()
-        .navigationTitle("Category")
-        .searchable(text: $searchText, prompt: "Search categories")
+        .navigationTitle(row.title)
+        .navigationSubtitle(subtitle)
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(
+            text: $searchText,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "Search categories"
+        )
         .onChange(of: searchText, initial: true) { _, query in
             updateVisibleGroups(query: query)
         }
@@ -385,17 +451,13 @@ struct CategoryPickerView: View {
 #Preview("Category picker · Money in") {
     let model = ReconcileViewModel.sharedAccountLaunch(linked: true)
     let row = model.actionGroups.first(where: { $0.id == .add })!.rows.first(where: { $0.id == "fake-alex-in" })!
-    NavigationStack {
-        CategoryPickerView(model: model, row: row)
-    }
+    CategoryPickerView(model: model, row: row)
 }
 
 #Preview("Category picker · Dark") {
     let model = ReconcileViewModel.fixturePreview()
     let row = model.actionGroups.first(where: { $0.id == .add })!.rows.first!
-    NavigationStack {
-        CategoryPickerView(model: model, row: row)
-    }
+    CategoryPickerView(model: model, row: row)
     .preferredColorScheme(.dark)
 }
 #endif

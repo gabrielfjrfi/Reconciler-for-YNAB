@@ -107,7 +107,7 @@ struct ReconcileView: View {
             }
             .appListSurface()
             .toolbarBackground(.hidden, for: .tabBar)
-            .navigationTitle("Reconcile")
+            .navigationTitle(model.resultTitle)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Review") {

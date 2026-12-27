@@ -269,3 +269,53 @@ struct EntryTextTests {
         #expect(Money(cents: 0).signedDollars == "$0.00")
     }
 }
+
+/// The large title of the Reconcile screen (plan 024).
+@MainActor
+struct ResultTitleTests {
+    private func emptyModel(balances: AccountBalances?) -> ReconcileViewModel {
+        let model = ReconcileViewModel.sampleMode()
+        model.installFixture(up: [], ynab: [], categories: [], payees: [])
+        model.accountBalances = balances
+        return model
+    }
+
+    @Test func rowsToSortComeFirst() {
+        let model = ReconcileViewModel.sharedAccountLaunch(linked: true)
+        #expect(model.resultTitle == "5 to sort")
+    }
+
+    @Test func nothingToSortButBalancesDiffer() {
+        let above = emptyModel(balances: AccountBalances(upCents: 10_000, ynabCents: 7_500))
+        #expect(above.resultTitle == "$25.00 apart")
+        #expect(!above.hasNoDiscrepancies)
+        let below = emptyModel(balances: AccountBalances(upCents: 7_500, ynabCents: 10_000))
+        #expect(below.resultTitle == "$25.00 apart")
+    }
+
+    @Test func squaredNeedsNoRowsAndNoDifference() {
+        let model = emptyModel(balances: AccountBalances(upCents: 7_500, ynabCents: 7_500))
+        #expect(model.resultTitle == "You're squared!")
+        #expect(model.hasNoDiscrepancies)
+        #expect(emptyModel(balances: nil).resultTitle == "You're squared!")
+    }
+
+    @Test func aBlockedReconciliationIsNeverSquared() {
+        let model = emptyModel(balances: AccountBalances(upCents: 0, ynabCents: 0))
+        model.balanceWarning = "Blocked"
+        #expect(model.resultTitle == "Reconcile")
+    }
+
+    @Test func afterSendingEverythingTheOldBalancesAreNotAGap() {
+        let model = ReconcileViewModel.sharedAccountLaunch(linked: true)
+        let rows = model.actionGroups.flatMap(\.rows)
+        model.pushedLog = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, Date()) })
+        let sent = rows.reduce(0) { $0 + $1.balanceEffectCents }
+        model.accountBalances = AccountBalances(upCents: sent, ynabCents: 0)
+        #expect(model.resultTitle == "All sent")
+    }
+
+    @Test func beforeARefreshItNamesTheScreen() {
+        #expect(ReconcileViewModel.fixtureLaunch(refreshFails: false).resultTitle == "Reconcile")
+    }
+}

@@ -715,10 +715,31 @@ final class ReconcileViewModel {
     var hasNoDiscrepancies: Bool {
         guard let reconciliation,
               reconciliation.totals.gapCents == 0,
+              shownDifferenceCents == 0,
               balanceWarning == nil else { return false }
-        return actionGroups
-            .filter { $0.id != .sent }
-            .allSatisfy(\.rows.isEmpty)
+        return rowsToSortCount == 0
+    }
+
+    /// The difference as the balances card shows it.
+    private var shownDifferenceCents: Int? {
+        accountBalances?.differenceCents ?? reconciliation?.totals.gapCents
+    }
+
+    private var rowsToSortCount: Int {
+        actionGroups.filter { $0.id != .sent }.reduce(0) { $0 + $1.rows.count }
+    }
+
+    /// The large title of the Reconcile screen: the answer the person opened the app for.
+    var resultTitle: String {
+        guard reconciliation != nil, let difference = shownDifferenceCents else { return "Reconcile" }
+        let toSort = rowsToSortCount
+        if toSort > 0 { return "\(toSort) to sort" }
+        guard balanceWarning == nil else { return "Reconcile" }
+        if hasNoDiscrepancies { return "You're squared!" }
+        // The balances are from before the send, so what was just sent still shows as a difference.
+        let sent = actionGroups.first { $0.id == .sent }?.subtotalCents ?? 0
+        if sent != 0, difference == sent { return "All sent" }
+        return difference == 0 ? "Reconcile" : "\(Money(cents: abs(difference)).dollars) apart"
     }
 
     /// True when the start date differs from the automatic 1st of the month.

@@ -65,6 +65,16 @@ A Saver that differs, waits for a transfer or isn't linked gets its own row, as
 worded today, followed by "✓ 6 other Savers match". `SaverSummary` in
 `SaverBalances.swift` splits them; the comparison itself doesn't change.
 
+### 7. The title says where you stand (added 2026-12-27)
+Reconcile's large title comes from `ReconcileViewModel.resultTitle`:
+"4 to sort" while there are rows to handle; "$25.00 apart" when there are none
+but the balances differ; "You're squared!" when the difference is $0.00 and
+nothing is left. "All sent" covers the moment after a send, when only the
+balances are out of date. Before a refresh it stays "Reconcile", as does the tab.
+
+"No gap between UP and YNAB." stays, but it and the confetti now also need the
+shown difference to be $0.00.
+
 ## Must not change
 The engine, its fixtures, the payload, the check before sending, the pushed log,
 what can be sent, and automatic ticking of linked transfers. No widgets,
@@ -82,6 +92,7 @@ With `-FixtureSharedAccount -FixtureSaverLinks`:
 6. Review shows "Groceries · 4 Jan" and the button says "Send to YNAB".
 7. The balances card shows Rainy day, Car and Holiday, then "1 other Saver
    matches"; tapping that line shows Home.
+   The title says "5 to sort".
 With `-FixtureData`, after a refresh:
 8. The four groups use the new names and an unpaired repayment says "What was
    this for?" or "Two purchases fit equally. Choose one.".

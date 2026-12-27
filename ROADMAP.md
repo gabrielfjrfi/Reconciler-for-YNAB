@@ -19,6 +19,9 @@ moves them into the table.
   difference includes the Savers' total. The option's name should say that it
   adds them up, and point people whose Savers have their own YNAB accounts to
   the single-account option.
+- The category card's title shows small instead of large, as in the mockup.
+- A Saver's "$X more in Up" already counts transfers waiting to be sent, but
+  the row doesn't say so, so it can look wrong beside the two balances.
 - Row details screen goes stale after "Use recommended match".
 - "Paired with repayment" row text is cut off.
 - Engine (pass 4r): a full repayment that also got a pass-4 shortlist stays

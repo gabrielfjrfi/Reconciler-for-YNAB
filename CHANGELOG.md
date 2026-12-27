@@ -6,6 +6,16 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- Shared account: for a joint Up account, amounts are always entered in full
+  and money in is never treated as a repayment. The app asks once when Up says
+  the account is joint. [019]
+- Moves to and from a Saver go to YNAB as transfers, with no category. Link
+  each Saver to its YNAB account once, in Settings. [020]
+- Money coming in can go to Ready to Assign. [021]
+- A Savers section compares each Saver's balance in Up and in YNAB. [022]
+- The app checks YNAB again just before sending, so two people can use it
+  without entering things twice. It never repeats a send on its own, and says
+  so when it can't know whether YNAB received one. [023]
 - Corrections on purchases the app sent itself, such as a bill a partner
   repaid in full, now show under "Correct the amount" instead of "Sent to
   YNAB", and say what happened and what to change in YNAB.

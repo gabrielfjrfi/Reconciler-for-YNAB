@@ -35,6 +35,18 @@ struct SettingsView: View {
         }
     }
 
+    private var saverLinksRow: some View {
+        let unlinkedCount = model.saverDirectory.unlinkedSavers.count
+        return NavigationLink {
+            SaverLinksView(model: model)
+        } label: {
+            LabeledContent("Saver links") {
+                Text(unlinkedCount == 0 ? "All linked" : "\(unlinkedCount) to link")
+                    .foregroundStyle(unlinkedCount == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+            }
+        }
+    }
+
     @ViewBuilder
     private var ynabSignInRow: some View {
         switch model.ynabSignInState {
@@ -136,6 +148,9 @@ struct SettingsView: View {
                         pickerRow("YNAB plan", kind: .ynabPlan)
                         pickerRow("YNAB account", kind: .ynabAccount)
                         pickerRow("Up account", kind: .upAccount)
+                        if !model.saverDirectory.savers.isEmpty {
+                            saverLinksRow
+                        }
                         DatePicker(
                             "Start date",
                             selection: $model.settings.startDate,
@@ -156,23 +171,30 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Partner handles")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("Enter Up display names", text: $model.settings.partnerHandles, axis: .vertical)
-                            .focused($focusedField, equals: .partnerHandles)
-                            .accessibilityLabel("Partner handles")
-                            .accessibilityHint("Separate multiple handles with commas")
-                    }
-                    if model.settings.partners.isEmpty {
-                        Text("Without partner handles, every inflow can be treated as a repayment.")
-                        .foregroundStyle(.orange)
+                    Toggle("Shared account", isOn: $model.settings.sharedAccount)
+                    if !model.settings.sharedAccount {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Partner handles")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("Enter Up display names", text: $model.settings.partnerHandles, axis: .vertical)
+                                .focused($focusedField, equals: .partnerHandles)
+                                .accessibilityLabel("Partner handles")
+                                .accessibilityHint("Separate multiple handles with commas")
+                        }
+                        if model.settings.partners.isEmpty {
+                            Text("Without partner handles, every inflow can be treated as a repayment.")
+                                .foregroundStyle(.orange)
+                        }
                     }
                 } header: {
                     Text("Shared costs")
                 } footer: {
-                    Text("Separate multiple Up display names with commas.")
+                    if model.settings.sharedAccount {
+                        Text("Amounts are entered in full. Turn this off for an account where a partner pays you back their half, and the partner handles come back here.")
+                    } else {
+                        Text("Separate multiple Up display names with commas. For a joint Up account, turn on Shared account instead.")
+                    }
                 }
 
                 Section {
@@ -182,19 +204,27 @@ struct SettingsView: View {
                         in: 0...30
                     )
                     Stepper(
-                        "Reimbursement window: \(model.settings.reimbursementWindow) days",
+                        model.settings.sharedAccount
+                            ? "Refund window: \(model.settings.reimbursementWindow) days"
+                            : "Reimbursement window: \(model.settings.reimbursementWindow) days",
                         value: $model.settings.reimbursementWindow,
                         in: 1...60
                     )
-                    Stepper(
-                        "Settlement window: \(model.settings.settleWindow) days",
-                        value: $model.settings.settleWindow,
-                        in: 1...90
-                    )
+                    if !model.settings.sharedAccount {
+                        Stepper(
+                            "Settlement window: \(model.settings.settleWindow) days",
+                            value: $model.settings.settleWindow,
+                            in: 1...90
+                        )
+                    }
                 } header: {
                     Text("Matching")
                 } footer: {
-                    Text("Defaults: 7-day tolerance, 14-day reimbursement window, and 30-day settlement window.")
+                    if model.settings.sharedAccount {
+                        Text("Defaults: 7-day tolerance and 14-day refund window.")
+                    } else {
+                        Text("Defaults: 7-day tolerance, 14-day reimbursement window, and 30-day settlement window.")
+                    }
                 }
 
                 Section {
@@ -214,21 +244,23 @@ struct SettingsView: View {
                     Text("Defaults: 100 cents over 3 days.")
                 }
 
-                Section {
-                    Stepper(
-                        "Score floor: \(model.settings.scoreFloor)",
-                        value: $model.settings.scoreFloor,
-                        in: 0...100
-                    )
-                    Stepper(
-                        "Shortlist size: \(model.settings.shortlistSize)",
-                        value: $model.settings.shortlistSize,
-                        in: 1...20
-                    )
-                } header: {
-                    Text("Split ranking")
-                } footer: {
-                    Text("Defaults: minimum score 25 and up to 5 candidates.")
+                if !model.settings.sharedAccount {
+                    Section {
+                        Stepper(
+                            "Score floor: \(model.settings.scoreFloor)",
+                            value: $model.settings.scoreFloor,
+                            in: 0...100
+                        )
+                        Stepper(
+                            "Shortlist size: \(model.settings.shortlistSize)",
+                            value: $model.settings.shortlistSize,
+                            in: 1...20
+                        )
+                    } header: {
+                        Text("Split ranking")
+                    } footer: {
+                        Text("Defaults: minimum score 25 and up to 5 candidates.")
+                    }
                 }
 
                 Section {
@@ -316,6 +348,10 @@ struct SettingsView: View {
 #if DEBUG
 #Preview("Settings") {
     SettingsView(model: .fixturePreview())
+}
+
+#Preview("Settings · Shared account") {
+    SettingsView(model: .sharedAccountLaunch(linked: true))
 }
 
 #Preview("Settings · AX5") {

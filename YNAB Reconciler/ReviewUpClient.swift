@@ -39,7 +39,8 @@ nonisolated struct ReviewUpClient: UpClientProtocol {
                 id: Self.accountID,
                 displayName: "Spending",
                 accountType: "TRANSACTIONAL",
-                balanceCents: try await fetchBalanceCents(accountID: Self.accountID)
+                balanceCents: try await fetchBalanceCents(accountID: Self.accountID),
+                ownershipType: "INDIVIDUAL"
             )
         ]
     }

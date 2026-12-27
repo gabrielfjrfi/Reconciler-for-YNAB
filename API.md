@@ -31,6 +31,16 @@ not repeat, but a HELD transaction settling mid-run can shift position.
 `filter[until]`, `filter[status]`, `filter[category]` and `filter[tag]` exist
 and are optional.
 
+### Accounts
+
+```
+GET /accounts?page[size]=100
+```
+
+Each account has `attributes.displayName`, `accountType` (`TRANSACTIONAL`,
+`SAVER` or `HOME_LOAN`), `ownershipType` (`INDIVIDUAL` or `JOINT`) and
+`balance`. One token can list both a person's own accounts and the joint ones.
+
 ### Response shape
 
 ```jsonc
@@ -71,6 +81,10 @@ and are optional.
 
 `category` and `parentCategory` data are **nullable** — plenty of transactions
 are uncategorised. The ids are Up's public taxonomy, shared across all users.
+
+`transferAccount` names the other Up account when the transaction is a transfer
+between two of them, and is null otherwise. It is also set for money from an
+account this token can't list, such as a partner's personal account.
 
 `transactionType` is nullable; treat a missing value as ordinary.
 
@@ -127,7 +141,9 @@ GET /plans/{planId}/categories
 Returns `data.category_groups`, each with nested `categories`. Filter out any
 group or category where `internal`, `hidden` or `deleted` is true. The
 `internal` flag is what removes "Inflow: Ready to Assign" and the Credit Card
-Payments group without matching on names. Deleted categories appear only in
+Payments group without matching on names. "Inflow: Ready to Assign" is then
+looked up by that exact name among the internal categories and kept apart: the
+app offers it only for money coming in. Deleted categories appear only in
 delta requests.
 
 ### Payees, for the type-ahead
@@ -137,6 +153,17 @@ GET /plans/{planId}/payees
 ```
 
 Drop entries with `deleted: true` or a non-null `transfer_account_id`.
+
+### Accounts, for the pickers, transfers and Saver balances
+
+```
+GET /plans/{planId}/accounts
+```
+
+Drop `closed` and `deleted` accounts. `transfer_payee_id` is the payee that
+makes a transaction a transfer to that account. `on_budget` is false for a
+tracking account; a transfer to one needs a category, so the app doesn't offer
+those for Savers.
 
 ### Creating transactions
 
@@ -160,13 +187,21 @@ creates one. Prefer the array — it is a single call against a tight rate limit
 }
 ```
 
+**A transfer** is created with `payee_id` set to the other account's
+`transfer_payee_id`, and without `payee_name` or `category_id`. Send one side
+only; YNAB creates the other.
+
+**A create is never repeated after a 5xx or a lost connection**, because YNAB
+may already have saved it. The app reads the account's transactions again
+before every send, which finds whatever arrived.
+
 **`import_id` is deliberately omitted.** Consequences, both intended:
 
 - Entries are true user-entered transactions, not imported ones.
 - The typed payee is exactly what lands. Payee rename rules only fire when
   `import_id` is present.
-- **YNAB provides no duplicate protection.** The app's own pushed-log is the
-  only thing preventing a re-send creating second copies. See ARCHITECTURE.md.
+- **YNAB provides no duplicate protection.** The app's own pushed-log and its
+  check just before sending prevent second copies. See ARCHITECTURE.md.
 
 If `import_id` is ever reintroduced: max 36 chars, unique per account, and an
 Up transaction id is exactly 36 characters so it fits with nothing to spare.
@@ -197,7 +232,7 @@ is omitted.
 | 401, 403 | token invalid or revoked | send the user to settings; do not retry |
 | 404 | wrong plan or account id | on `/plans/`, retry once against `/budgets/` |
 | 429 | rate limited | honour `Retry-After`; otherwise exponential backoff |
-| 5xx | transient | retry with backoff, up to 5 attempts |
+| 5xx | transient | reads: retry with backoff, up to 5 attempts. Creates: never repeat |
 
 A 4xx other than 429 will not fix itself — fail loudly rather than retrying.
 

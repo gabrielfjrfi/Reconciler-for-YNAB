@@ -46,6 +46,19 @@ possible repayment only if its description contains one of these, case
 insensitively. If the list is empty, every inflow qualifies — which is
 permissive and degrades accuracy; warn the user.
 
+**Shared account** (`sharedAccount`, default off) is for a joint Up account,
+where everyone's money and spending are in one place and nobody repays
+anybody. It overrides the partner rule: `partners` and the user's split
+decisions are ignored, there is no empty-list warning, and the passes that
+look for a repayment are skipped (§3).
+
+**Transfers.** Up names the other account of a transfer between two Up
+accounts in `relationships.transferAccount`. `transferLinks` maps such an
+account, normally a Saver, to the YNAB account that holds its money. An Up
+transaction whose `transferAccount` is in the map is a **linked move**. Having
+a `transferAccount` is not enough by itself: money arriving from someone's
+personal Up account has one too, and it is income.
+
 ---
 
 ## 3. Passes, in order
@@ -56,6 +69,7 @@ different, wrong answers — see §8.
 
 | # | Pass | Consumes |
 |---|------|----------|
+| 1t | Transfers to and from linked Savers | one Up + one YNAB |
 | 1a/1s/1p | Direct match or shared cost, names agree, or payment to a partner; closest date first | one Up + one YNAB, or two Up + one YNAB |
 | 1h | Held-amount corrections | one Up + one YNAB |
 | 1b | Direct match, amount only | one Up + one YNAB |
@@ -68,6 +82,30 @@ different, wrong answers — see §8.
 | 6 | Amount corrections | one Up + one YNAB |
 
 Everything left over is a genuine gap.
+
+With `sharedAccount` on, 1s, 1p, 3, 4, 4f, 5 and 4r are skipped and everything
+passes through them. 1t, 1a, 1h, 1b, 2 and 6 are unchanged. A payment to a
+listed partner can still match in 1a or 1b.
+
+### Pass 1t — Transfers to and from linked Savers
+
+Pair a linked move (§2) with a YNAB transaction where:
+
+- the signed amounts are identical, and
+- `|up.date − ynab.date| ≤ tolerance`, and
+- the YNAB transaction's `transfer_account_id` is the account the Saver is
+  linked to.
+
+Rank by date gap, Up date, Up id, YNAB id; claim one-to-one. The output is a
+direct match.
+
+Linked moves and YNAB transfers to any linked account that are still unmatched
+are then **held back** from every pass up to 4r. Pass 6 sees them again, but
+pairs a linked move only with a transfer to the same account, and an ordinary
+Up transaction only with an ordinary YNAB row. A linked move left over is
+entered in YNAB as a transfer.
+
+With no links nothing is held back and this pass does nothing.
 
 ### Pass 1 — Direct match
 
@@ -482,6 +520,18 @@ same stage (1p) fixes it. Ranking them there without the rival check would
 bring back the opposite error: a payment four days away taking a row that a
 same-day purchase matches on amount in 1b.
 
+**Full repayments on a joint account.** A contribution of 80.00 to a joint
+account sat beside an 80.00 purchase. Pass 5 cancelled one against the other,
+so both disappeared, and the balance identity stayed green. An empty partner
+list makes it worse, because then every inflow counts as a repayment. With
+`sharedAccount` on, the pass does not run.
+
+**Transfers on amount alone.** A move of 300.00 to a Saver had been entered in
+YNAB as spending. Matching it on amount and date hid the wrong entry, and the
+Saver's YNAB account drifted from its real balance. Pass 1t needs the row to be
+a transfer to that same account, so the wrong entry shows under "Check these
+yourself" and the transfer under "Enter in YNAB". Both need attention.
+
 ## 9. Defaults learned from history
 
 Two conveniences mined from already-reconciled pairs (pass 1 and pass 3
@@ -505,7 +555,7 @@ categories in the fixture.
 
 | name | default | used by |
 |---|---|---|
-| `tolerance` | 7 days | passes 1, 3 |
+| `tolerance` | 7 days | passes 1t, 1, 3 |
 | `reimbursementWindow` | 14 days | passes 2, 3, 5 |
 | `settleWindow` | 30 days | pass 4 |
 | `amendTolerance` | 100 cents | pass 6 |
@@ -514,6 +564,8 @@ categories in the fixture.
 | `shortlistSize` | 5 | pass 4 |
 | `partners` | — | passes 1p, 4, 4f, 5, 4r |
 | `heldStatus` | `cleared` | output only |
+| `sharedAccount` | off | skips passes 1s, 1p, 3, 4, 4f, 5, 4r |
+| `transferLinks` | empty | passes 1t, 6 |
 
 ---
 

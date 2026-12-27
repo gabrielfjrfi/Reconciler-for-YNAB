@@ -59,6 +59,8 @@ YNAB Reconciler/ (app, SwiftUI)
   ReconcileViewModel  state, refresh, send; launch arguments for fake data
   ReconcileView       the action groups and the "Ready" card
   RowDetailView, SplitPickerView   one row; the ranked shortlist
+  SaverLinks, SaverLinksView       which YNAB account holds each Up Saver
+  SaverBalances       each Saver's balance in Up beside its YNAB account
   ReviewSheet         confirm before sending (Face ID / passcode)
   SetupView           guided setup: Up token, YNAB sign-in, plan and accounts
   SettingsView, AboutView
@@ -78,8 +80,8 @@ tests. Keep it free of everything else so those tests stay fast and total.
 1. The Up token and the YNAB renewal token are in the Keychain; plan and
    account ids in `UserDefaults` (ids are not secret). YNAB access tokens
    are renewed through the relay.
-2. A refresh fetches Up (paginated) and YNAB concurrently, plus categories and
-   payees, and caches the last successful responses to disk.
+2. A refresh fetches Up (paginated) and YNAB concurrently, plus categories,
+   payees and both account lists, and caches the last successful responses to disk.
 3. `Reconciler` turns the two arrays into a `Reconciliation` value — pure, and
    fast enough to re-run whenever the user changes a shortlist pick.
 4. The UI renders the four action groups from that value.
@@ -88,6 +90,22 @@ tests. Keep it free of everything else so those tests stay fast and total.
 
 Re-running the reconciler on every pick change is simpler than mutating the
 result in place, and cheap at this scale.
+
+The "Savers" section compares balances from the two account lists. It is
+separate from the engine: it never affects the balance identity, the totals or
+what can be sent.
+
+## Savers and shared accounts
+
+Saver links are kept in `UserDefaults` for the current YNAB plan
+(`saverLinks`, with a version). `SaverDirectory` decides how a move is treated:
+linked is a transfer; "Not in YNAB" is an ordinary row; a Saver in Up's list
+with the same ownership as the selected account but no link can't be sent;
+anything else is an ordinary row. A link counts only while its YNAB account is
+open, on budget and not the one being reconciled.
+
+"Shared account" is one setting, off by default. The app asks about it once per
+Up account when Up's `ownershipType` disagrees with it.
 
 ## The picker on a phone
 
@@ -115,13 +133,27 @@ will move by** and **what is still outstanding afterwards** — both of which
 must stay visible while the list scrolls.
 
 A row cannot be sent without a category: a category has to resolve to a real
-id, so typing alone is not a choice. A payee, by contrast, is free text — the
+id, so typing alone is not a choice. The exception is a transfer to or from a
+linked Saver: it has no category, so it is ticked the first time it appears. A payee, by contrast, is free text — the
 suggestion list is a convenience, not a constraint.
 
 ### Duplicate protection
 
-Since `import_id` is omitted (see API.md), the pushed log is the only thing
-preventing duplicates. It maps Up transaction id to a timestamp.
+Since `import_id` is omitted (see API.md), YNAB doesn't prevent duplicates.
+Two things do.
+
+**The pushed log** maps Up transaction id to a timestamp. It lives on one phone.
+
+**The check just before sending** covers another phone, and a send whose answer
+got lost. After Face ID, the app reads the YNAB account again, reconciles the Up
+transactions in memory against it and rebuilds the request. If it equals the
+reviewed one, it is sent. Otherwise nothing is sent: the review is replaced by
+one without the rows that are already there, and the person confirms again. The
+app sends exactly what was shown, or nothing. Two people sending within the
+same second or two can still create a duplicate.
+
+After a timeout, a lost connection, a 5xx or an unreadable answer, the app says
+that YNAB may have received the transactions, and logs nothing.
 
 **A share logs two ids** — the purchase and the repayment — or the repayment
 could be sent again on its own afterwards.

@@ -69,7 +69,8 @@ public struct RetryingHTTPClient: Sendable {
         self.initialBackoffSeconds = initialBackoffSeconds
     }
 
-    public func execute(_ request: URLRequest) async throws -> Data {
+    /// Retries 429 and, unless `retriesServerErrors` is false, 5xx answers.
+    public func execute(_ request: URLRequest, retriesServerErrors: Bool = true) async throws -> Data {
         var backoff = initialBackoffSeconds
         for attempt in 1...maximumAttempts {
             let (data, response) = try await transport.data(for: request)
@@ -86,7 +87,7 @@ public struct RetryingHTTPClient: Sendable {
                 try await sleeper.sleep(seconds: delay)
                 backoff = backoff.multipliedReportingOverflow(by: 2).overflow ? UInt64.max : backoff * 2
             case 500...599:
-                guard attempt < maximumAttempts else {
+                guard retriesServerErrors, attempt < maximumAttempts else {
                     throw NetworkError.serverFailure(statusCode: response.statusCode)
                 }
                 let delay = retryDelay(from: response) ?? backoff

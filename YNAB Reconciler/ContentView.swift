@@ -27,6 +27,13 @@ struct ContentView: View {
             _model = State(initialValue: .repaidBillPreview())
             return
         }
+        if arguments.contains("-FixtureSharedAccount") {
+            _model = State(initialValue: .sharedAccountLaunch(
+                linked: arguments.contains("-FixtureSaverLinks"),
+                alreadyInYNAB: arguments.contains("-FixtureAlreadyInYNAB")
+            ))
+            return
+        }
         if arguments.contains("-FixtureData") {
             // Fixture launches never show setup.
             _model = State(initialValue: .fixtureLaunch(

@@ -21,8 +21,48 @@ struct RowDetailView: View {
         case .query:
             queryForm
         case .add, .share:
-            editorForm
+            if case let .linked(_, accountName) = row.transfer {
+                transferForm(accountName: accountName)
+            } else {
+                editorForm
+            }
         }
+    }
+
+    /// A linked Saver move has nothing to edit: YNAB needs only the two accounts.
+    private func transferForm(accountName: String) -> some View {
+        let everyday = model.saverDirectory.ynabAccountName(id: model.settings.ynabAccountID)
+            ?? model.selectionDisplayName(for: .ynabAccount)
+        let isOut = row.balanceEffectCents < 0
+        return Form {
+            Group {
+                Section("Transaction") {
+                    LabeledContent("Date", value: row.date.description)
+                    LabeledContent("Amount") {
+                        Text(verbatim: Money(cents: row.balanceEffectCents).dollars)
+                    }
+                }
+
+                Section {
+                    LabeledContent("From", value: isOut ? everyday : accountName)
+                    LabeledContent("To", value: isOut ? accountName : everyday)
+                    LabeledContent("Category", value: "Not needed")
+                } header: {
+                    Text("In YNAB")
+                } footer: {
+                    Text("YNAB adds this to both accounts. Money moved to a Saver isn't spending.")
+                }
+
+                Section {
+                    NavigationLink("Change Saver link") {
+                        SaverLinksView(model: model)
+                    }
+                }
+            }
+            .appCardRows()
+        }
+        .appListSurface()
+        .navigationTitle("Transfer")
     }
 
     /// Corrections are made by hand in YNAB, so there is nothing to edit or send here.
@@ -199,27 +239,20 @@ struct CategoryPickerView: View {
     var body: some View {
         List {
             Group {
+                if let readyToAssign = visibleReadyToAssign {
+                    Section {
+                        categoryButton(readyToAssign)
+                    } header: {
+                        Text("Money in")
+                            .accessibilityAddTraits(.isHeader)
+                    } footer: {
+                        Text("Only shown for money coming in.")
+                    }
+                }
                 ForEach(visibleGroups, id: \.id) { group in
                 Section {
                     ForEach(group.categories, id: \.id) { category in
-                        Button {
-                            model.setCategory(category, for: row)
-                            dismiss()
-                        } label: {
-                            HStack {
-                                Text(category.name)
-                                Spacer()
-                                if model.selectedCategory(for: row)?.id == category.id {
-                                    Image(systemName: "checkmark")
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                        }
-                        .foregroundStyle(.primary)
-                        .accessibilityLabel(category.name)
-                        .accessibilityAddTraits(
-                            model.selectedCategory(for: row)?.id == category.id ? .isSelected : []
-                        )
+                        categoryButton(category)
                     }
                 } header: {
                     Text(group.name)
@@ -236,10 +269,37 @@ struct CategoryPickerView: View {
             updateVisibleGroups(query: query)
         }
         .overlay {
-            if visibleGroups.isEmpty {
+            if visibleGroups.isEmpty, visibleReadyToAssign == nil {
                 ContentUnavailableView.search(text: searchText)
             }
         }
+    }
+
+    /// "Ready to Assign", for a deposit whose search text fits it.
+    private var visibleReadyToAssign: YNABCategory? {
+        guard model.offersReadyToAssign(for: row), let category = model.readyToAssign else { return nil }
+        guard searchText.isEmpty || category.name.localizedCaseInsensitiveContains(searchText) else { return nil }
+        return category
+    }
+
+    private func categoryButton(_ category: YNABCategory) -> some View {
+        let isSelected = model.selectedCategory(for: row)?.id == category.id
+        return Button {
+            model.setCategory(category, for: row)
+            dismiss()
+        } label: {
+            HStack {
+                Text(category.name)
+                Spacer()
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .foregroundStyle(.primary)
+        .accessibilityLabel(category.name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func updateVisibleGroups(query: String) {
@@ -311,6 +371,22 @@ struct CategoryPickerView: View {
     let row = model.actionGroups.first(where: { $0.id == .query })!.rows.first!
     NavigationStack {
         RowDetailView(model: model, row: row)
+    }
+}
+
+#Preview("Transfer") {
+    let model = ReconcileViewModel.sharedAccountLaunch(linked: true)
+    let row = model.actionGroups.first(where: { $0.id == .add })!.rows.first(where: { $0.id == "fake-holiday-out" })!
+    NavigationStack {
+        RowDetailView(model: model, row: row)
+    }
+}
+
+#Preview("Category picker · Money in") {
+    let model = ReconcileViewModel.sharedAccountLaunch(linked: true)
+    let row = model.actionGroups.first(where: { $0.id == .add })!.rows.first(where: { $0.id == "fake-alex-in" })!
+    NavigationStack {
+        CategoryPickerView(model: model, row: row)
     }
 }
 

@@ -342,6 +342,233 @@ struct EngineRulesTests {
         #expect(!PayeeNames.alike("CommBank Savings", "The Gladstone"))
     }
 
+    // MARK: Shared account
+
+    private var shared: ReconciliationParameters {
+        .init(partners: ["$partner"], sharedAccount: true)
+    }
+
+    @Test("A shared account keeps a purchase and an equal deposit")
+    func sharedAccountKeepsPurchaseAndEqualDeposit() throws {
+        let up = try upTransactions([
+            bank("purchase", "Greengrocer", -8_000, "2026-09-14"),
+            bank("deposit", "$partner", 8_000, "2026-09-15")
+        ])
+        let personal = Reconciler().reconcile(up: up, ynab: [], parameters: .init(partners: ["$partner"]))
+        let result = Reconciler().reconcile(up: up, ynab: [], parameters: shared)
+
+        #expect(personal.repaid.count == 1)
+        #expect(result.repaid.isEmpty)
+        #expect(Set(result.adds.map(\.upID)) == ["purchase", "deposit"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A shared account never offers a half")
+    func sharedAccountOffersNoHalf() throws {
+        let up = try upTransactions([
+            bank("purchase", "Greengrocer", -8_000, "2026-09-14"),
+            bank("deposit", "$partner", 4_000, "2026-09-15")
+        ])
+        let result = Reconciler().reconcile(up: up, ynab: [], parameters: shared)
+
+        #expect(result.shareBlocks.isEmpty)
+        #expect(result.adds.count == 2)
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A shared account ignores halves already in YNAB", arguments: ["Greengrocer", "Something else"])
+    func sharedAccountIgnoresExistingSplits(payee: String) throws {
+        let up = try upTransactions([
+            bank("purchase", "Greengrocer", -8_000, "2026-09-14"),
+            bank("deposit", "$partner", 4_000, "2026-09-15")
+        ])
+        let ynab = try ynabTransactions([budget("half", payee, -40_000, "2026-09-14")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: shared)
+
+        #expect(result.splitsInYNAB.isEmpty)
+        #expect(result.adds.count == 2)
+        #expect(result.queries.map(\.ynabID) == ["half"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A shared account never corrects a repaid bill", arguments: [4_000, 8_000])
+    func sharedAccountDoesNotCorrectRepaidBills(repayment: Int) throws {
+        let up = try upTransactions([
+            bank("bill", "Power company", -8_000, "2026-09-14"),
+            bank("deposit", "$partner", repayment, "2026-09-15")
+        ])
+        let ynab = try ynabTransactions([budget("entered", "Power company", -80_000, "2026-09-14")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: shared)
+
+        #expect(result.amends.isEmpty)
+        #expect(result.matched.count == 1)
+        #expect(result.adds.map(\.upID) == ["deposit"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A shared account still cancels a shop's refund")
+    func sharedAccountStillCancelsRefunds() throws {
+        let up = try upTransactions([
+            bank("purchase", "Shoe shop", -8_000, "2026-09-14"),
+            bank("refund", "Shoe shop", 8_000, "2026-09-16")
+        ])
+        let result = Reconciler().reconcile(up: up, ynab: [], parameters: shared)
+
+        #expect(result.reversals.count == 1)
+        #expect(result.adds.isEmpty)
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A shared account still finds a mistyped amount")
+    func sharedAccountStillFindsTypos() throws {
+        let up = try upTransactions([bank("purchase", "Greengrocer", -8_420, "2026-09-14")])
+        let ynab = try ynabTransactions([budget("typo", "Greengrocer", -84_000, "2026-09-14")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: shared)
+
+        #expect(result.amends.map(\.ynabID) == ["typo"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A shared account still finds an amount entered while it was held")
+    func sharedAccountStillFindsHeldAmounts() throws {
+        let up = try upTransactions([bank("fuel", "Servo", -6_000, "2026-09-14", heldCents: -15_000)])
+        let ynab = try ynabTransactions([budget("held", "Servo", -150_000, "2026-09-14")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: shared)
+
+        #expect(result.adds.isEmpty)
+        #expect(result.amends.map(\.ynabID) == ["held"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A shared account doesn't ask for partners")
+    func sharedAccountHasNoPartnerWarning() {
+        #expect(Reconciler().reconcile(up: [], ynab: [], parameters: .init()).warnings == [.noPartnersConfigured])
+        #expect(Reconciler().reconcile(up: [], ynab: [], parameters: .init(sharedAccount: true)).warnings.isEmpty)
+    }
+
+    // MARK: Transfers to linked Savers
+
+    private var linked: ReconciliationParameters {
+        .init(sharedAccount: true, transferLinks: ["saver-a": "ynab-a", "saver-b": "ynab-b"])
+    }
+
+    @Test("Moves to and from a linked Saver match its transfers")
+    func transfersMatchBothWays() throws {
+        let up = try upTransactions([
+            bank("out", "Transfer to A", -30_000, "2026-09-14", transferAccount: "saver-a"),
+            bank("in", "Transfer from B", 15_000, "2026-09-14", transferAccount: "saver-b")
+        ])
+        let ynab = try ynabTransactions([
+            budget("row-out", "Transfer : A", -300_000, "2026-09-15", transferAccount: "ynab-a"),
+            budget("row-in", "Transfer : B", 150_000, "2026-09-14", transferAccount: "ynab-b")
+        ])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: linked)
+
+        #expect(Set(result.matched.map { $0.upID + $0.ynabID }) == ["outrow-out", "inrow-in"])
+        #expect(result.adds.isEmpty)
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A move never matches a transfer to another account or a spending entry", arguments: ["ynab-b", nil])
+    func transferNeedsTheSameAccount(account: String?) throws {
+        let up = try upTransactions([
+            bank("out", "Transfer to A", -30_000, "2026-09-14", transferAccount: "saver-a")
+        ])
+        let ynab = try ynabTransactions([
+            budget("row", "Transfer to A", -300_000, "2026-09-14", transferAccount: account)
+        ])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: linked)
+
+        #expect(result.matched.isEmpty)
+        #expect(result.amends.isEmpty)
+        #expect(result.adds.map(\.transferYNABAccountID) == ["ynab-a"])
+        #expect(result.queries.map(\.ynabID) == ["row"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A purchase never takes a transfer's YNAB row")
+    func purchaseNeverTakesATransfer() throws {
+        let up = try upTransactions([bank("purchase", "Greengrocer", -30_000, "2026-09-14")])
+        let ynab = try ynabTransactions([
+            budget("row", "Transfer : A", -300_000, "2026-09-14", transferAccount: "ynab-a")
+        ])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: linked)
+
+        #expect(result.matched.isEmpty)
+        #expect(result.adds.map(\.transferYNABAccountID) == [nil])
+        #expect(result.queries.map(\.ynabID) == ["row"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("Two equal moves to one Saver match one-to-one, closest dates first")
+    func equalTransfersMatchOneToOne() throws {
+        let up = try upTransactions([
+            bank("first", "Transfer to A", -5_000, "2026-09-14", transferAccount: "saver-a"),
+            bank("second", "Transfer to A", -5_000, "2026-09-16", transferAccount: "saver-a")
+        ])
+        let ynab = try ynabTransactions([
+            budget("row", "Transfer : A", -50_000, "2026-09-16", transferAccount: "ynab-a")
+        ])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: linked)
+
+        #expect(result.matched.map(\.upID) == ["second"])
+        #expect(result.adds.map(\.upID) == ["first"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A mistyped transfer is corrected only for the same account")
+    func mistypedTransfers() throws {
+        let up = try upTransactions([
+            bank("out", "Transfer to A", -30_000, "2026-09-14", transferAccount: "saver-a")
+        ])
+        func amends(_ account: String?) throws -> [String] {
+            let ynab = try ynabTransactions([
+                budget("typo", "Transfer to A", -300_100, "2026-09-14", transferAccount: account)
+            ])
+            let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: linked)
+            #expect(result.totals.identityHolds)
+            return result.amends.map(\.ynabID)
+        }
+
+        #expect(try amends("ynab-a") == ["typo"])
+        #expect(try amends("ynab-b").isEmpty)
+        #expect(try amends(nil).isEmpty)
+    }
+
+    @Test("Money back from a linked Saver is never a repayment")
+    func linkedInflowIsNeverARepayment() throws {
+        let up = try upTransactions([
+            bank("purchase", "Greengrocer", -8_000, "2026-09-14"),
+            bank("full", "Transfer from A", 8_000, "2026-09-15", transferAccount: "saver-a"),
+            bank("half", "Transfer from A", 4_000, "2026-09-15", transferAccount: "saver-a")
+        ])
+        let result = Reconciler().reconcile(
+            up: up,
+            ynab: [],
+            parameters: .init(transferLinks: ["saver-a": "ynab-a"])
+        )
+
+        #expect(result.repaid.isEmpty)
+        #expect(result.shareBlocks.isEmpty)
+        #expect(result.adds.count == 3)
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("With no links, a transfer is an ordinary transaction")
+    func noLinksChangesNothing() throws {
+        let up = try upTransactions([
+            bank("out", "Transfer to A", -30_000, "2026-09-14", transferAccount: "saver-a")
+        ])
+        let ynab = try ynabTransactions([
+            budget("row", "Transfer : A", -300_000, "2026-09-14", transferAccount: "ynab-a")
+        ])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: .init())
+
+        #expect(up.first?.transferAccountID == "saver-a")
+        #expect(result.matched.count == 1)
+        #expect(result.totals.identityHolds)
+    }
+
     // MARK: Builders
 
     private func bank(
@@ -350,16 +577,27 @@ struct EngineRulesTests {
         _ cents: Int,
         _ day: String,
         heldCents: Int? = nil,
-        category: String? = nil
+        category: String? = nil,
+        transferAccount: String? = nil
     ) -> String {
         let hold = heldCents.map { #","holdInfo":{"amount":{"valueInBaseUnits":\#($0)}}"# } ?? ""
-        let relationships = category.map { #","relationships":{"category":{"data":{"id":"\#($0)"}}}"# } ?? ""
+        let links = [("category", category), ("transferAccount", transferAccount)].compactMap { name, id in
+            id.map { #""\#(name)":{"data":{"id":"\#($0)"}}"# }
+        }
+        let relationships = links.isEmpty ? "" : #","relationships":{\#(links.joined(separator: ","))}"#
         let type = cents > 0 ? "Deposit" : "Purchase"
         return #"{"id":"\#(id)","attributes":{"status":"SETTLED","description":"\#(description)","rawText":null,"transactionType":"\#(type)","createdAt":"\#(day)T12:00:00+11:00","amount":{"valueInBaseUnits":\#(cents)}\#(hold)}\#(relationships)}"#
     }
 
-    private func budget(_ id: String, _ payee: String, _ milliunits: Int, _ day: String) -> String {
-        #"{"id":"\#(id)","date":"\#(day)","amount":\#(milliunits),"payee_name":"\#(payee)","cleared":"cleared","deleted":false}"#
+    private func budget(
+        _ id: String,
+        _ payee: String,
+        _ milliunits: Int,
+        _ day: String,
+        transferAccount: String? = nil
+    ) -> String {
+        let transfer = transferAccount.map { #","transfer_account_id":"\#($0)""# } ?? ""
+        return #"{"id":"\#(id)","date":"\#(day)","amount":\#(milliunits),"payee_name":"\#(payee)","cleared":"cleared","deleted":false\#(transfer)}"#
     }
 
     private func upTransactions(_ items: [String]) throws -> [UpTransaction] {

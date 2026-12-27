@@ -17,6 +17,8 @@
 # Non-secret settings come from .env in the repo root:
 #   YNAB_PLAN_ID=...  YNAB_ACCOUNT_ID=...  UP_ACCOUNT_ID=... (optional)
 #   SPLIT_PARTNERS=$handle1,$handle2
+#   SHARED_ACCOUNT=1 (a joint account: no halves, no repayments)
+#   SAVER_LINKS=<Up Saver id>=<YNAB account id>,... (moves that are transfers)
 # Any UP_TOKEN or YNAB_TOKEN line left in .env is ignored.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,7 +28,7 @@ if [[ -f .env ]]; then
   while IFS='=' read -r key value; do
     value="${value%$'\r'}"; value="${value%\"}"; value="${value#\"}"
     case "$key" in
-      YNAB_PLAN_ID|YNAB_ACCOUNT_ID|UP_ACCOUNT_ID|SPLIT_PARTNERS|SINCE) export "$key=$value" ;;
+      YNAB_PLAN_ID|YNAB_ACCOUNT_ID|UP_ACCOUNT_ID|SPLIT_PARTNERS|SINCE|SHARED_ACCOUNT|SAVER_LINKS) export "$key=$value" ;;
     esac
   done < <(grep -E '^[A-Z_]+=' .env || true)
 fi

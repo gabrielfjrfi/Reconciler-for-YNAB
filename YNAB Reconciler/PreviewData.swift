@@ -199,7 +199,7 @@ extension SendReview {
                 ReviewRow(
                     id: "fixture-up-id",
                     date: transaction.date,
-                    payee: transaction.payeeName,
+                    payee: "Fixture payee",
                     category: "Fixture category",
                     cents: -415
                 )
@@ -217,7 +217,7 @@ final class FixtureModelBox {
     weak var model: ReconcileViewModel?
 }
 
-private struct PreviewCredentialStore: CredentialStore {
+struct PreviewCredentialStore: CredentialStore {
     func save(_ value: String, for credential: Credential) throws {}
     func value(for credential: Credential) throws -> String? {
         credential == .ynabToken ? "fixture-ynab-token" : nil

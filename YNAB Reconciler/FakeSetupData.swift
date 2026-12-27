@@ -75,9 +75,9 @@ nonisolated private struct FakeSetupUpClient: UpClientProtocol {
 
     func fetchAccounts() async throws -> [UpAccountSummary] {
         [
-            UpAccountSummary(id: "fake-up-spending", displayName: "Spending", accountType: "TRANSACTIONAL", balanceCents: 123_456),
-            UpAccountSummary(id: "fake-up-saver", displayName: "Rainy day", accountType: "SAVER", balanceCents: 500_000),
-            UpAccountSummary(id: "fake-up-holiday", displayName: "Holiday", accountType: "SAVER", balanceCents: 75_025)
+            UpAccountSummary(id: "fake-up-spending", displayName: "Spending", accountType: "TRANSACTIONAL", balanceCents: 123_456, ownershipType: "INDIVIDUAL"),
+            UpAccountSummary(id: "fake-up-saver", displayName: "Rainy day", accountType: "SAVER", balanceCents: 500_000, ownershipType: "INDIVIDUAL"),
+            UpAccountSummary(id: "fake-up-holiday", displayName: "Holiday", accountType: "SAVER", balanceCents: 75_025, ownershipType: "INDIVIDUAL")
         ]
     }
 
@@ -113,7 +113,7 @@ nonisolated private struct FakeSetupYNABClient: YNABClientProtocol {
     func fetchTransactions(planID: String, accountID: String, since: LocalDate) async throws -> [YNABTransaction] {
         throw FakeSetupError()
     }
-    func fetchCategories(planID: String) async throws -> [YNABCategoryGroup] { throw FakeSetupError() }
+    func fetchCategories(planID: String) async throws -> YNABCategoryList { throw FakeSetupError() }
     func fetchPayees(planID: String) async throws -> [String] { throw FakeSetupError() }
     func createTransactions(planID: String, request: YNABCreateRequest) async throws -> [String] {
         throw FakeSetupError()

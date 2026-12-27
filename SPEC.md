@@ -107,6 +107,12 @@ entered in YNAB as a transfer.
 
 With no links nothing is held back and this pass does nothing.
 
+**Unlinked Savers** (`unlinkedSavers`) are the owner's Savers with no link yet.
+A move to or from one can match a YNAB row on amount in pass 1 and be corrected
+in pass 6, but it is never a bill or a repayment: 1s, 2, 3, 4, 4f, 5 and 4r
+don't see it. Otherwise 150.00 back from one Saver reads as half of 300.00
+moved to another.
+
 ### Pass 1 — Direct match
 
 Pair an Up transaction with a YNAB transaction where:
@@ -566,6 +572,7 @@ categories in the fixture.
 | `heldStatus` | `cleared` | output only |
 | `sharedAccount` | off | skips passes 1s, 1p, 3, 4, 4f, 5, 4r |
 | `transferLinks` | empty | passes 1t, 6 |
+| `unlinkedSavers` | empty | kept out of passes 1s to 4r, except 1a, 1h, 1b |
 
 ---
 

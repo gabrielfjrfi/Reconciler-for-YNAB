@@ -18,6 +18,9 @@ public struct ReconciliationParameters: Equatable, Sendable {
     /// Up account id to YNAB account id, for the Savers that YNAB tracks. A
     /// move to or from one of them is a transfer (pass 1t).
     public var transferLinks: [String: String]
+    /// Up account ids of the owner's Savers that aren't linked. A move to or
+    /// from one can match a YNAB row, but is never a bill or a repayment.
+    public var unlinkedSavers: Set<String>
 
     public init(
         tolerance: Int = 7,
@@ -31,7 +34,8 @@ public struct ReconciliationParameters: Equatable, Sendable {
         heldStatus: String = "cleared",
         splitDecisions: [String: SplitDecision] = [:],
         sharedAccount: Bool = false,
-        transferLinks: [String: String] = [:]
+        transferLinks: [String: String] = [:],
+        unlinkedSavers: Set<String> = []
     ) {
         self.tolerance = tolerance
         self.reimbursementWindow = reimbursementWindow
@@ -45,6 +49,7 @@ public struct ReconciliationParameters: Equatable, Sendable {
         self.splitDecisions = splitDecisions
         self.sharedAccount = sharedAccount
         self.transferLinks = transferLinks
+        self.unlinkedSavers = unlinkedSavers
     }
 }
 
@@ -272,6 +277,7 @@ public struct Reconciler: Sendable {
             reimbursementWindow: parameters.reimbursementWindow,
             partners: parameters.partners,
             sharedAccount: parameters.sharedAccount,
+            unlinkedSavers: parameters.unlinkedSavers,
             checkCancellation: checkCancellation,
             progress: directProgress
         )
@@ -291,8 +297,11 @@ public struct Reconciler: Sendable {
             checkCancellation: checkCancellation,
             progress: directProgress
         )
+        // The owner's own money moving to or from a Saver is never a bill or a
+        // repayment, so what pass 1 leaves of it skips passes 2 to 4r.
+        let saverMoves = direct.remainingUp.filter { isSaverMove($0, savers: parameters.unlinkedSavers) }
         let reversals = try matchZeroNet(
-            up: direct.remainingUp,
+            up: direct.remainingUp.filter { !isSaverMove($0, savers: parameters.unlinkedSavers) },
             window: parameters.reimbursementWindow,
             requireSameMerchant: true,
             partners: nil,
@@ -334,7 +343,8 @@ public struct Reconciler: Sendable {
         let upByID = Dictionary(up.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ynabByID = Dictionary(filteredYNAB.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let matchedPairs: [(UpTransaction, YNABTransaction)] = (named + direct.matches).compactMap { match in
-            guard let bank = upByID[match.upID], let budget = ynabByID[match.ynabID] else { return nil }
+            guard let bank = upByID[match.upID], let budget = ynabByID[match.ynabID],
+                  !isSaverMove(bank, savers: parameters.unlinkedSavers) else { return nil }
             return (bank, budget)
         }
         let blockIDs = Set(shortlisted.blocks.map(\.depositID))
@@ -390,7 +400,7 @@ public struct Reconciler: Sendable {
         shortlisted.blocks.removeAll { fullRepaid.usedIDs.contains($0.depositID) }
 
         let amended = try matchCorrections(
-            up: repaid.remaining.filter { !fullRepaid.usedIDs.contains($0.id) } + transfers.heldUp,
+            up: repaid.remaining.filter { !fullRepaid.usedIDs.contains($0.id) } + saverMoves + transfers.heldUp,
             ynab: existing.remainingYNAB + transfers.heldYNAB,
             transferLinks: parameters.transferLinks,
             days: parameters.amendDays,
@@ -543,6 +553,10 @@ private extension Reconciler {
         transaction.transferAccountID.flatMap { links[$0] }
     }
 
+    func isSaverMove(_ transaction: UpTransaction, savers: Set<String>) -> Bool {
+        transaction.transferAccountID.map(savers.contains) ?? false
+    }
+
     struct DirectCandidate {
         let gap: Int
         let up: UpTransaction
@@ -637,6 +651,7 @@ private extension Reconciler {
         reimbursementWindow: Int,
         partners: [String],
         sharedAccount: Bool,
+        unlinkedSavers: Set<String>,
         checkCancellation: () throws -> Void,
         progress: (Int, Int) -> Void
     ) throws -> NamedFirstResult {
@@ -649,7 +664,7 @@ private extension Reconciler {
             progress: progress
         )
         let triples = sharedAccount ? [] : try existingSplitCandidates(
-            up: up,
+            up: up.filter { !isSaverMove($0, savers: unlinkedSavers) },
             ynab: ynab,
             tolerance: tolerance,
             reimbursementWindow: reimbursementWindow,

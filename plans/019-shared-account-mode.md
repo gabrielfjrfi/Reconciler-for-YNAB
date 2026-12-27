@@ -129,9 +129,10 @@ Include the `transferAccount` ids now; plan 020 starts reading them.
 - Sample mode and `-FixtureData` screens.
 
 ## Acceptance criteria
-1. `-FixtureSharedAccount` opens with the "Is this a shared account?" card
-   and an "Enter your half" row pairing the $300.00 and $150.00 Saver moves.
-2. "Turn on" removes the card and "Enter your half"; "Enter in YNAB" lists
+1. `-FixtureSharedAccount` opens with the "Is this a shared account?" card.
+   (Before plan 020 it also paired the $300.00 and $150.00 Saver moves under
+   "Enter your half"; 020 stops that even with the setting off.)
+2. "Turn on" removes the card; "Enter in YNAB" lists
    all five rows, $1,465.80.
 3. "Not now" removes the card and changes no rows; pulling to refresh does
    not bring it back.

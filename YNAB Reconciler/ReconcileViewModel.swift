@@ -1486,10 +1486,10 @@ final class ReconcileViewModel {
         accountID: String
     ) -> PreparedSend {
         let directory = saverDirectory
-        let unlinkedSaverUpIDs = reconciliation.adds.map(\.upID).filter { id in
-            guard case .unlinkedSaver = directory.move(to: transaction(upID: id)?.transferAccountID) else { return false }
-            return true
-        }
+        let unlinkedSavers = Set(directory.unlinkedSavers.map(\.id))
+        let unlinkedSaverUpIDs = upTransactions
+            .filter { $0.transferAccountID.map(unlinkedSavers.contains) ?? false }
+            .map(\.id)
         return YNABPayloadBuilder().build(
             reconciliation: reconciliation,
             upTransactions: upTransactions,
@@ -1777,7 +1777,8 @@ final class ReconcileViewModel {
             heldStatus: settings.heldStatus,
             splitDecisions: splitDecisions,
             sharedAccount: settings.sharedAccount,
-            transferLinks: saverDirectory.transferLinks
+            transferLinks: saverDirectory.transferLinks,
+            unlinkedSavers: Set(saverDirectory.unlinkedSavers.map(\.id))
         )
     }
 
@@ -1841,13 +1842,15 @@ final class ReconcileViewModel {
             let (upAccounts, ynabAccounts) = try await (fetchedUpAccounts, fetchedYNABAccounts)
             // The links depend on which YNAB accounts are open now.
             var parameters = parameters
-            parameters.transferLinks = SaverDirectory(
+            let directory = SaverDirectory(
                 upAccountID: upAccountID ?? "",
                 ynabAccountID: accountID,
                 upAccounts: upAccounts,
                 ynabAccounts: ynabAccounts,
                 links: saverLinks
-            ).transferLinks
+            )
+            parameters.transferLinks = directory.transferLinks
+            parameters.unlinkedSavers = Set(directory.unlinkedSavers.map(\.id))
             try Task.checkCancellation()
             await progress(.reconciling(up: up.count, ynab: ynab.count))
             let reconciliation = try Reconciler().reconcileCancellable(

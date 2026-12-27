@@ -313,7 +313,7 @@ private struct SaverBalanceRow: View {
         case let .moreInYNAB(cents):
             ("\(Money(cents: cents).dollars) more in YNAB", nil, .orange)
         case .unlinked:
-            ("Link Saver", "chevron.right", .orange)
+            ("Link Saver", nil, .orange)
         }
     }
 
@@ -336,6 +336,11 @@ private struct SaverBalanceRow: View {
                     }
                     Text(status.text)
                         .multilineTextAlignment(isLargeText ? .leading : .trailing)
+                    if balance.status == .unlinked {
+                        Image(systemName: "chevron.right")
+                            .imageScale(.small)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(status.color)
@@ -1135,22 +1140,29 @@ private struct ActionRowLabel: View {
         let titleLayout = isLargeText
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        let statusLayout = isLargeText
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .lastTextBaseline))
 
         VStack(alignment: .leading, spacing: 4) {
             titleLayout {
                 Text(row.title)
                     .font(.body)
-                    .lineLimit(isLargeText ? nil : 1)
+                    // Two lines, so "Transfer to Holiday" keeps the name that matters.
+                    .lineLimit(isLargeText ? nil : 2)
                     .truncationMode(.tail)
                     .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: isLargeText)
+                    .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(1)
                 if !isLargeText {
                     Spacer()
                 }
                 Text(verbatim: Money(cents: row.balanceEffectCents).dollars)
                     .font(.body.monospacedDigit())
-                    .fixedSize(horizontal: true, vertical: false)
+                    // At accessibility sizes a long amount shrinks rather than widening the row.
+                    .lineLimit(1)
+                    .minimumScaleFactor(isLargeText ? 0.5 : 1)
+                    .fixedSize(horizontal: !isLargeText, vertical: false)
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if row.transfer != nil {
@@ -1171,11 +1183,15 @@ private struct ActionRowLabel: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(alignment: .lastTextBaseline) {
+            statusLayout {
                 Text(row.date.description)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .lineLimit(1)
+                    .minimumScaleFactor(isLargeText ? 0.5 : 1)
+                if !isLargeText {
+                    Spacer()
+                }
                 switch status {
                 case .none:
                     EmptyView()

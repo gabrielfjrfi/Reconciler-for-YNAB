@@ -554,6 +554,45 @@ struct EngineRulesTests {
         #expect(result.totals.identityHolds)
     }
 
+    @Test("A move to or from an unlinked Saver is never a bill or a repayment")
+    func unlinkedSaverIsNeverShared() throws {
+        func result(_ up: [String], _ rows: [String] = []) throws -> Reconciliation {
+            let result = Reconciler().reconcile(
+                up: try upTransactions(up),
+                ynab: try ynabTransactions(rows),
+                parameters: .init(unlinkedSavers: ["saver-a", "saver-b"])
+            )
+            #expect(result.totals.identityHolds)
+            return result
+        }
+        let out = bank("out", "Transfer to A", -30_000, "2026-09-14", transferAccount: "saver-a")
+        let half = bank("half", "Transfer from B", 15_000, "2026-09-15", transferAccount: "saver-b")
+        let full = bank("full", "Transfer from B", 30_000, "2026-09-15", transferAccount: "saver-b")
+        let purchase = bank("purchase", "Greengrocer", -30_000, "2026-09-14")
+        let deposit = bank("deposit", "Friend", 15_000, "2026-09-15")
+
+        for up in [[out, half], [out, full], [purchase, half], [purchase, full], [out, deposit]] {
+            let result = try result(up)
+            #expect(result.shareBlocks.isEmpty)
+            #expect(result.repaid.isEmpty)
+            #expect(result.adds.count == 2)
+        }
+        // Neither side of a half already in YNAB, whether or not the names agree.
+        for payee in ["Greengrocer", "Something else"] {
+            let row = budget("row", payee, -150_000, "2026-09-14")
+            #expect(try result([purchase, half], [row]).splitsInYNAB.isEmpty)
+        }
+        // A bill in YNAB isn't corrected, and a transfer entered by hand isn't either.
+        for deposit in [half, full] {
+            let bill = budget("bill", "Greengrocer", -300_000, "2026-09-14")
+            #expect(try result([purchase, deposit], [bill]).amends.isEmpty)
+        }
+        let entered = budget("entered", "Transfer : A", -300_000, "2026-09-14", transferAccount: "ynab-a")
+        let matched = try result([out, deposit], [entered])
+        #expect(matched.matched.map(\.upID) == ["out"])
+        #expect(matched.amends.isEmpty)
+    }
+
     @Test("With no links, a transfer is an ordinary transaction")
     func noLinksChangesNothing() throws {
         let up = try upTransactions([

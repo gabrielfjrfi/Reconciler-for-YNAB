@@ -143,18 +143,36 @@ struct SharedAccountTests {
         #expect(model.sharedAccountQuestion == nil)
     }
 
-    @Test func turningItOnReconcilesAgainWithoutHalves() {
-        let model = ReconcileViewModel.sharedAccountLaunch()
-        defer { UserDefaults.standard.removePersistentDomain(forName: "FixtureSharedAccount") }
-        model.settings.sharedAccount = false
+    @Test func turningItOnReconcilesAgainWithoutHalves() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let json = #"{"data":[{"id":"buy","attributes":{"status":"SETTLED","description":"Greengrocer","rawText":null,"createdAt":"2027-01-04T12:00:00+11:00","amount":{"valueInBaseUnits":-8000}}},{"id":"in","attributes":{"status":"SETTLED","description":"Alex","rawText":null,"createdAt":"2027-01-05T12:00:00+11:00","amount":{"valueInBaseUnits":4000}}}]}"#
+        let model = makeModel()
+        model.settings.upAccountID = "joint"
+        model.installFixture(
+            up: try JSONDecoder().decode(UpResponse.self, from: Data(json.utf8)).data,
+            ynab: [],
+            categories: [],
+            payees: [],
+            partnerHandles: "",
+            upAccounts: [account("joint", "2Up Spending", type: "TRANSACTIONAL")]
+        )
         #expect(rows(.share, in: model).count == 1)
 
         model.answerSharedAccountQuestion(apply: true)
 
         #expect(model.settings.sharedAccount)
         #expect(rows(.share, in: model).isEmpty)
+        #expect(rows(.add, in: model).count == 2)
+        #expect(model.reconciliation?.totals.identityHolds == true)
+    }
+
+    /// Before the question is answered and before any Saver is linked.
+    @Test func unlinkedSaverMovesAreNeverOfferedAsHalves() {
+        let model = ReconcileViewModel.sharedAccountLaunch()
+        #expect(rows(.share, in: model).isEmpty)
         #expect(rows(.add, in: model).count == 5)
         #expect(rows(.add, in: model).reduce(0) { $0 + $1.balanceEffectCents } == 146_580)
+        #expect(rows(.add, in: model).filter { !$0.isSendable }.count == 3)
         #expect(model.reconciliation?.totals.identityHolds == true)
     }
 }

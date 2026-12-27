@@ -61,6 +61,10 @@ attention.
   them.
 - Pass 6 gets them back, but may pair a linked move only with a row for the
   same YNAB account, and an ordinary transaction only with an ordinary row.
+- `ReconciliationParameters.unlinkedSavers: Set<String>`: moves to and from
+  these Savers skip every pass that looks for a bill or a repayment. Added
+  after testing: with Shared account off, the app paired two Saver moves as
+  "Enter your half", which could be sent as spending.
 - With `transferLinks` empty nothing is held back, so results are identical
   to today's.
 

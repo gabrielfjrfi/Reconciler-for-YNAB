@@ -269,6 +269,11 @@ struct CategoryPickerView: View {
                             .font(.subheadline)
                             .foregroundStyle(.white)
                     }
+                    ToolbarItem(placement: .subtitle) {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.white)
+                    }
                 }
         }
         .presentationDetents([.fraction(0.82), .large])
@@ -320,6 +325,7 @@ struct CategoryPickerView: View {
         .appListSurface()
         .navigationTitle(row.title)
         .navigationSubtitle(subtitle)
+        .navigationBarTitleDisplayMode(.large)
         .searchable(
             text: $searchText,
             placement: .navigationBarDrawer(displayMode: .always),

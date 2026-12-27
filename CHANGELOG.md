@@ -6,6 +6,8 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- Settings fits on one screen: start date, Shared account, Accounts, Advanced
+  and About. Matching has one "Reset to defaults" button. [025]
 - Simpler entries: name, category, amount and date. Tapping one opens whatever
   it still needs, or its details when it's complete. [024]
 - The app suggests the category you last used for a payee. Tap the orange circle

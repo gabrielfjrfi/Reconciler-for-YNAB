@@ -263,10 +263,20 @@ struct CategoryPickerView: View {
                         Button("Close") { dismiss() }
                             .foregroundStyle(.white)
                     }
+                    // The standard subtitle is tinted, which is hard to read on the gradient.
+                    ToolbarItem(placement: .largeSubtitle) {
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.white)
+                    }
                 }
         }
         .presentationDetents([.fraction(0.82), .large])
         .presentationBackground { AppGradientBackground() }
+    }
+
+    private var subtitle: String {
+        "\(Money(cents: row.balanceEffectCents).signedDollars) · \(row.date.entryText())"
     }
 
     private var categoryList: some View {
@@ -309,10 +319,7 @@ struct CategoryPickerView: View {
         }
         .appListSurface()
         .navigationTitle(row.title)
-        .navigationSubtitle(
-            Text("\(Money(cents: row.balanceEffectCents).signedDollars) · \(row.date.entryText())")
-                .foregroundStyle(.white)
-        )
+        .navigationSubtitle(subtitle)
         .searchable(
             text: $searchText,
             placement: .navigationBarDrawer(displayMode: .always),

@@ -264,7 +264,7 @@ struct SaverLinksTests {
 
         let holiday = try addRow("fake-holiday-out", in: model)
         #expect(holiday.transfer == .linked(ynabAccountID: "fake-ynab-holiday", accountName: "Holiday"))
-        #expect(holiday.detail == "No category needed")
+        #expect(holiday.detail == "Transfer")
 
         let car = try addRow("fake-car-out", in: model)
         #expect(car.transfer == .unlinkedSaver(name: "Car"))

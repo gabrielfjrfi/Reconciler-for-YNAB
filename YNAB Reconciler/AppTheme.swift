@@ -4,6 +4,8 @@ enum AppTheme {
     static let card = Color(red: 14 / 255, green: 16 / 255, blue: 40 / 255)
     static let featureCard = Color(red: 35 / 255, green: 42 / 255, blue: 91 / 255)
     static let accent = Color(red: 115 / 255, green: 124 / 255, blue: 255 / 255)
+    /// A lighter accent that stays readable as small text: suggested categories.
+    static let suggestion = Color(red: 169 / 255, green: 175 / 255, blue: 255 / 255)
     static let standout = Color(red: 255 / 255, green: 126 / 255, blue: 45 / 255)
 }
 

@@ -6,6 +6,13 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- Simpler entries: name, category, amount and date. Tapping one opens whatever
+  it still needs, or its details when it's complete. [024]
+- The app suggests the category you last used for a payee. Tap the orange circle
+  to confirm it, or the entry to choose another. [024]
+- Categories open in a card that slides up, with suggestions on top. [024]
+- Friendlier labels, such as "These amounts don't match" and "In YNAB, but not
+  in Up", and dates written as "Today" or "4 Jan". [024]
 - Shared account: for a joint Up account, amounts are always entered in full
   and money in is never treated as a repayment. The app asks once when Up says
   the account is joint. [019]

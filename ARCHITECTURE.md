@@ -81,7 +81,7 @@ tests. Keep it free of everything else so those tests stay fast and total.
    account ids in `UserDefaults` (ids are not secret). YNAB access tokens
    are renewed through the relay.
 2. A refresh fetches Up (paginated) and YNAB concurrently, plus categories,
-   payees and both account lists, and caches the last successful responses to disk.
+   payees, both account lists and a year of the account's entries for suggestions, and caches the last successful responses to disk.
 3. `Reconciler` turns the two arrays into a `Reconciliation` value — pure, and
    fast enough to re-run whenever the user changes a shortlist pick.
 4. The UI renders the four action groups from that value.
@@ -106,6 +106,14 @@ open, on budget and not the one being reconciled.
 
 "Shared account" is one setting, off by default. The app asks about it once per
 Up account when Up's `ownershipType` disagrees with it.
+
+## Suggested categories
+
+`CategoryHabits` is built from the last 12 months of the reconciled YNAB account.
+A row without a category shows the one last used for the same payee. It is only
+a suggestion: the row isn't ticked, and can't be sent, until the person confirms
+it with the radio button or chooses another. These extra entries never reach the
+engine, and if they can't be read the refresh still succeeds.
 
 ## The picker on a phone
 
@@ -160,7 +168,7 @@ could be sent again on its own afterwards.
 
 Only rows that can be sent (**Enter in YNAB**, **Enter your half**) are locked
 by the log. A correction on a purchase the app sent carries the same Up id, but
-the fix in YNAB is still to be made, so it stays under **Correct the amount**.
+the fix in YNAB is still to be made, so it stays under **These amounts don't match**.
 
 Provide a way to clear it, with a warning that re-sending duplicates in YNAB.
 The self-correcting property is worth surfacing: anything already pushed will

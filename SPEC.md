@@ -441,8 +441,8 @@ Four actionable groups, all resolved in YNAB:
 |---|---|---|
 | **Enter in YNAB** | unmatched Up transactions not represented by a shortlist | its own amount |
 | **Enter your half** | one row per shortlist; if a purchase is selected, your share | `purchase + deposit`, or the deposit's own amount when unassigned |
-| **Correct the amount** | pass 1h, 4f, 4r and 6 pairs | `up.cents − ynab.cents` (4f and 4r: the repayment) |
-| **Check these yourself** | unmatched YNAB rows | `−ynab.cents`, assuming deletion |
+| **These amounts don't match** | pass 1h, 4f, 4r and 6 pairs | `up.cents − ynab.cents` (4f and 4r: the repayment) |
+| **In YNAB, but not in Up** | unmatched YNAB rows | `−ynab.cents`, assuming deletion |
 
 A repayment with a shortlist is represented **only** by its shortlist row, never
 also in "Enter in YNAB", or the same transaction appears twice.

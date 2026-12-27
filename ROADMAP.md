@@ -17,7 +17,7 @@ moves them into the table.
 - Row details screen goes stale after "Use recommended match".
 - "Paired with repayment" row text is cut off.
 - Engine (pass 4r): a full repayment that also got a pass-4 shortlist stays
-  a shortlist row instead of "Correct the amount".
+  a shortlist row instead of "These amounts don't match".
 - Split picker: "Your share" sign doesn't match the row it came from.
 - In-app support link still points to GitHub Issues, not the support page.
 - Setup's plan picker: hidden checkmarks are read by VoiceOver.

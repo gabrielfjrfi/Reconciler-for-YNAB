@@ -971,6 +971,26 @@ private struct ActionRowContainer<Destination: View>: View {
     }
 }
 
+private struct CardNavigationLink<Destination: View, Label: View>: View {
+    @ViewBuilder let destination: () -> Destination
+    @ViewBuilder let label: () -> Label
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented = true
+        } label: {
+            label()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .navigationDestination(isPresented: $isPresented) {
+            destination()
+        }
+    }
+}
+
 private struct SendSelectionButton: View {
     let model: ReconcileViewModel
     let row: ActionRow

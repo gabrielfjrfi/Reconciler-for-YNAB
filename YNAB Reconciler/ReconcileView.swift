@@ -30,6 +30,16 @@ struct ReconcileView: View {
                         )
                     }
                     .listRowBackground(AppTheme.featureCard.opacity(0.98))
+                    if let question = model.sharedAccountQuestion {
+                        Section {
+                            SharedAccountCard(question: question) { apply in
+                                withAnimation {
+                                    model.answerSharedAccountQuestion(apply: apply)
+                                }
+                            }
+                        }
+                        .listRowBackground(AppTheme.featureCard.opacity(0.98))
+                    }
                     if let warning = model.balanceWarning {
                         Section {
                             Text(warning)
@@ -55,14 +65,18 @@ struct ReconcileView: View {
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                     }
-                    ForEach(model.actionGroups.filter { !$0.rows.isEmpty }) { group in
-                        if group.id == .sent {
-                            SentHistorySection(group: group)
-                        } else {
-                            ActionGroupSection(group: group, model: model) { row in
-                                RowDetailView(model: model, row: row)
-                            }
+                    let groups = model.actionGroups.filter { !$0.rows.isEmpty }
+                    ForEach(groups.filter { $0.id != .sent }) { group in
+                        ActionGroupSection(group: group, model: model) { row in
+                            RowDetailView(model: model, row: row)
                         }
+                    }
+                    let saverBalances = model.saverBalances
+                    if !saverBalances.isEmpty {
+                        SaverBalancesSection(balances: saverBalances, model: model)
+                    }
+                    ForEach(groups.filter { $0.id == .sent }) { group in
+                        SentHistorySection(group: group)
                     }
                     } else {
                         VStack(spacing: 8) {
@@ -187,6 +201,162 @@ private struct StatusSection: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+/// Asks once whether the selected Up account is shared, when Up and the setting disagree.
+private struct SharedAccountCard: View {
+    let question: SharedAccountQuestion
+    /// True applies the change, false keeps the setting as it is.
+    let answer: (Bool) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var title: String {
+        switch question {
+        case .turnOn: "Is this a shared account?"
+        case .turnOff: "Turn off Shared account?"
+        }
+    }
+
+    private var text: String {
+        switch question {
+        case let .turnOn(name):
+            "Up says \(name) is a joint account. With Shared account on, the app never halves a purchase or treats money in as a repayment."
+        case let .turnOff(name):
+            "Up says \(name) is a personal account. Turn it off if a partner pays you back their half."
+        }
+    }
+
+    private var buttonTitles: (apply: String, keep: String) {
+        switch question {
+        case .turnOn: ("Turn on", "Not now")
+        case .turnOff: ("Turn off", "Keep it on")
+        }
+    }
+
+    var body: some View {
+        let buttonLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 12))
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: "person.2.fill")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Text(text)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+            buttonLayout {
+                Button(buttonTitles.apply) { answer(true) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(AppTheme.standout)
+                    .foregroundStyle(.white)
+                Button(buttonTitles.keep) { answer(false) }
+                    .buttonStyle(.bordered)
+                    .foregroundStyle(.white)
+            }
+            Text("You can change this in Settings.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// Each Saver's balance in Up beside its YNAB account. Information only: nothing here is sent.
+private struct SaverBalancesSection: View {
+    let balances: [SaverBalance]
+    let model: ReconcileViewModel
+
+    var body: some View {
+        Section {
+            ForEach(balances) { balance in
+                if balance.status == .unlinked {
+                    CardNavigationLink {
+                        SaverLinksView(model: model)
+                    } label: {
+                        SaverBalanceRow(balance: balance)
+                    }
+                    .accessibilityHint("Opens Saver links")
+                } else {
+                    SaverBalanceRow(balance: balance)
+                }
+            }
+        } header: {
+            HStack {
+                Text("Savers")
+                Text("\(balances.count)")
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+        } footer: {
+            Text("Balances now, in Up and in YNAB.")
+        }
+        .appCardRows()
+    }
+}
+
+private struct SaverBalanceRow: View {
+    let balance: SaverBalance
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var status: (text: String, icon: String?, color: Color) {
+        switch balance.status {
+        case .matches:
+            ("Matches", "checkmark", .green)
+        case let .matchesAfterTransfers(count):
+            ("Matches after \(count) \(count == 1 ? "transfer" : "transfers")", "arrow.left.arrow.right", AppTheme.accent)
+        case .matchesAfterRefresh:
+            ("Matches after the next refresh", "arrow.left.arrow.right", AppTheme.accent)
+        case let .moreInUp(cents):
+            ("\(Money(cents: cents).dollars) more in Up", nil, .orange)
+        case let .moreInYNAB(cents):
+            ("\(Money(cents: cents).dollars) more in YNAB", nil, .orange)
+        case .unlinked:
+            ("Link Saver", nil, .orange)
+        }
+    }
+
+    var body: some View {
+        let isLargeText = dynamicTypeSize.isAccessibilitySize
+        let layout = isLargeText
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        let status = status
+
+        VStack(alignment: .leading, spacing: 4) {
+            layout {
+                Text(balance.name)
+                if !isLargeText { Spacer() }
+                HStack(spacing: 4) {
+                    if let icon = status.icon {
+                        Image(systemName: icon)
+                            .imageScale(.small)
+                            .accessibilityHidden(true)
+                    }
+                    Text(status.text)
+                        .multilineTextAlignment(isLargeText ? .leading : .trailing)
+                    if balance.status == .unlinked {
+                        Image(systemName: "chevron.right")
+                            .imageScale(.small)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(status.color)
+            }
+            if let balances = balance.balances {
+                layout {
+                    Text("Up \(Money(cents: balances.upCents).dollars)")
+                    if !isLargeText { Spacer() }
+                    Text("YNAB \(Money(cents: balances.ynabCents).dollars)")
+                }
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -717,6 +887,7 @@ private struct ActionRowContainer<Destination: View>: View {
     let model: ReconcileViewModel
     @ViewBuilder let destination: () -> Destination
     @State private var isChoosingPurchase = false
+    @State private var isLinkingSaver = false
 
     /// A correction is read out with its reason and fix, since that is what the row is for.
     private var detailsLabel: String {
@@ -726,7 +897,9 @@ private struct ActionRowContainer<Destination: View>: View {
 
     var body: some View {
         let locked = model.isLocked(row)
-        let categoryRequired = row.isSendable && model.draft(for: row).categoryID == nil
+        let isLinkedTransfer = if case .linked = row.transfer { true } else { false }
+        let saverLinkRequired = if case .unlinkedSaver = row.transfer { true } else { false }
+        let categoryRequired = row.isSendable && !isLinkedTransfer && model.draft(for: row).categoryID == nil
         // Corrections and queries can't be sent, but their detail screen explains what to do in YNAB.
         let readOnlyDetail = row.kind == .amend || row.kind == .query
         // A repayment with no purchase chosen opens the split picker directly.
@@ -758,6 +931,17 @@ private struct ActionRowContainer<Destination: View>: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Choose the purchase for \(row.title)")
                 .accessibilityHint("Opens the ranked purchases this repayment could belong to")
+            } else if saverLinkRequired {
+                Button {
+                    isLinkingSaver = true
+                } label: {
+                    ActionRowLabel(row: row, status: .saverLinkRequired)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Link the Saver for \(row.title)")
+                .accessibilityHint("Opens Saver links")
             } else {
                 ActionRowLabel(row: row, status: .none)
             }
@@ -786,11 +970,27 @@ private struct ActionRowContainer<Destination: View>: View {
             } else if purchaseRequired {
                 HStack(spacing: 0) {
                     Divider()
-                    PurchaseSelectionChevron(title: row.title) {
+                    RequiredActionChevron(
+                        label: "Choose the purchase for \(row.title)",
+                        hint: "Opens the ranked purchases this repayment could belong to"
+                    ) {
                         isChoosingPurchase = true
                     }
                 }
+            } else if saverLinkRequired {
+                HStack(spacing: 0) {
+                    Divider()
+                    RequiredActionChevron(
+                        label: "Link the Saver for \(row.title)",
+                        hint: "Opens Saver links"
+                    ) {
+                        isLinkingSaver = true
+                    }
+                }
             }
+        }
+        .navigationDestination(isPresented: $isLinkingSaver) {
+            SaverLinksView(model: model)
         }
         .sheet(isPresented: $isChoosingPurchase) {
             SplitPickerView(model: model, depositID: row.id)
@@ -798,9 +998,11 @@ private struct ActionRowContainer<Destination: View>: View {
     }
 }
 
-/// The orange chevron on a repayment with no purchase chosen; laid out like `CategorySelectionLink`.
-private struct PurchaseSelectionChevron: View {
-    let title: String
+/// The orange chevron on a row that needs a purchase or a Saver link; laid out like
+/// `CategorySelectionLink`.
+private struct RequiredActionChevron: View {
+    let label: String
+    let hint: String
     let action: () -> Void
 
     var body: some View {
@@ -815,8 +1017,8 @@ private struct PurchaseSelectionChevron: View {
         .frame(minWidth: 52, maxWidth: 52, minHeight: 44, maxHeight: .infinity)
         .contentShape(Rectangle())
         .clipped()
-        .accessibilityLabel("Choose the purchase for \(title)")
-        .accessibilityHint("Opens the ranked purchases this repayment could belong to")
+        .accessibilityLabel(label)
+        .accessibilityHint(hint)
     }
 }
 
@@ -899,7 +1101,7 @@ private struct SendSelectionButton: View {
     let row: ActionRow
 
     var body: some View {
-        let blocked = model.draft(for: row).categoryID == nil
+        let blocked = !model.isReadyToSend(row)
         let logUnavailable = model.pushedLogNeedsReset
         let selected = model.selectedRowIDs.contains(row.id)
         Button {
@@ -924,6 +1126,7 @@ private struct ActionRowLabel: View {
         case none
         case categoryRequired
         case purchaseRequired
+        case saverLinkRequired
         case sent
     }
 
@@ -937,40 +1140,58 @@ private struct ActionRowLabel: View {
         let titleLayout = isLargeText
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        let statusLayout = isLargeText
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .lastTextBaseline))
 
         VStack(alignment: .leading, spacing: 4) {
             titleLayout {
                 Text(row.title)
                     .font(.body)
-                    .lineLimit(isLargeText ? nil : 1)
+                    // Two lines, so "Transfer to Holiday" keeps the name that matters.
+                    .lineLimit(isLargeText ? nil : 2)
                     .truncationMode(.tail)
                     .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: isLargeText)
+                    .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(1)
                 if !isLargeText {
                     Spacer()
                 }
                 Text(verbatim: Money(cents: row.balanceEffectCents).dollars)
                     .font(.body.monospacedDigit())
-                    .fixedSize(horizontal: true, vertical: false)
+                    // At accessibility sizes a long amount shrinks rather than widening the row.
+                    .lineLimit(1)
+                    .minimumScaleFactor(isLargeText ? 0.5 : 1)
+                    .fixedSize(horizontal: !isLargeText, vertical: false)
             }
-            Text(row.detail)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(isLargeText ? nil : 1)
-                .truncationMode(.tail)
-                .multilineTextAlignment(.leading)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if row.transfer != nil {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .imageScale(.small)
+                        .accessibilityHidden(true)
+                }
+                Text(row.detail)
+                    .lineLimit(isLargeText ? nil : 1)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
             if let amend = row.amend {
                 Text(amend.shortInstruction)
                     .font(.subheadline)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(alignment: .lastTextBaseline) {
+            statusLayout {
                 Text(row.date.description)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .lineLimit(1)
+                    .minimumScaleFactor(isLargeText ? 0.5 : 1)
+                if !isLargeText {
+                    Spacer()
+                }
                 switch status {
                 case .none:
                     EmptyView()
@@ -981,6 +1202,11 @@ private struct ActionRowLabel: View {
                         .foregroundStyle(.orange)
                 case .purchaseRequired:
                     Text("Purchase required")
+                        .font(.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(.orange)
+                case .saverLinkRequired:
+                    Text("Link Saver")
                         .font(.caption)
                         .fontWeight(.medium)
                         .foregroundStyle(.orange)
@@ -1017,6 +1243,19 @@ private struct ActionRowLabel: View {
 
 #Preview("Reconcile · Repaid bill the app sent") {
     ReconcileView(model: .repaidBillPreview())
+}
+
+#Preview("Reconcile · Shared account question") {
+    ReconcileView(model: .sharedAccountLaunch())
+}
+
+#Preview("Reconcile · Savers") {
+    ReconcileView(model: .sharedAccountLaunch(linked: true))
+}
+
+#Preview("Reconcile · Savers · AX5") {
+    ReconcileView(model: .sharedAccountLaunch(linked: true))
+        .environment(\.dynamicTypeSize, .accessibility5)
 }
 
 #Preview("Reconcile · AX5") {

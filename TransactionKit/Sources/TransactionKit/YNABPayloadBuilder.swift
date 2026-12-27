@@ -16,8 +16,13 @@ public struct YNABCreateTransaction: Codable, Equatable, Sendable {
     public let accountID: String
     public let date: LocalDate
     public let amount: Int
-    public let payeeName: String
-    public let categoryID: String
+    /// Set only for a transfer: the target account's transfer payee. YNAB then
+    /// creates the other side itself.
+    public let payeeID: String?
+    /// Nil for a transfer.
+    public let payeeName: String?
+    /// Nil for a transfer between two on-budget accounts.
+    public let categoryID: String?
     public let memo: String
     public let cleared: String
     public let approved: Bool
@@ -35,8 +40,30 @@ public struct YNABCreateTransaction: Codable, Equatable, Sendable {
         self.accountID = accountID
         self.date = date
         self.amount = amount
+        payeeID = nil
         self.payeeName = payeeName
         self.categoryID = categoryID
+        self.memo = memo
+        self.cleared = cleared
+        self.approved = approved
+    }
+
+    /// One side of a transfer: a transfer payee, no payee name, no category.
+    public init(
+        accountID: String,
+        date: LocalDate,
+        amount: Int,
+        transferPayeeID: String,
+        memo: String = "Added by Reconciler for YNAB",
+        cleared: String,
+        approved: Bool = true
+    ) {
+        self.accountID = accountID
+        self.date = date
+        self.amount = amount
+        payeeID = transferPayeeID
+        payeeName = nil
+        categoryID = nil
         self.memo = memo
         self.cleared = cleared
         self.approved = approved
@@ -46,6 +73,7 @@ public struct YNABCreateTransaction: Codable, Equatable, Sendable {
         case accountID = "account_id"
         case date
         case amount
+        case payeeID = "payee_id"
         case payeeName = "payee_name"
         case categoryID = "category_id"
         case memo
@@ -93,6 +121,10 @@ public struct SendRejection: Equatable, Sendable {
         case emptyPayee
         case unknownRow
         case unassignedShare
+        /// The linked YNAB account has no known transfer payee.
+        case missingTransferPayee
+        /// A move to or from a Saver that isn't linked to a YNAB account yet.
+        case unlinkedSaver
     }
 
     public let rowID: String
@@ -113,7 +145,9 @@ public struct YNABPayloadBuilder: Sendable {
         selections: [SendSelection],
         accountID: String,
         heldStatus: String,
-        pushedIDs: Set<String>
+        pushedIDs: Set<String>,
+        transferPayeeIDs: [String: String] = [:],
+        unlinkedSaverUpIDs: Set<String> = []
     ) -> PreparedSend {
         let upByID = Dictionary(uniqueKeysWithValues: upTransactions.map { ($0.id, $0) })
         let addsByID = Dictionary(uniqueKeysWithValues: reconciliation.adds.map { ($0.upID, $0) })
@@ -125,6 +159,34 @@ public struct YNABPayloadBuilder: Sendable {
         var skippedLoggedRowIDs: [String] = []
 
         for selection in selections {
+            // Never spending, whatever category the row was given earlier.
+            guard !unlinkedSaverUpIDs.contains(selection.rowID) else {
+                rejections.append(.init(rowID: selection.rowID, reason: .unlinkedSaver))
+                continue
+            }
+
+            if let add = addsByID[selection.rowID], let account = add.transferYNABAccountID {
+                guard let payeeID = transferPayeeIDs[account] else {
+                    rejections.append(.init(rowID: selection.rowID, reason: .missingTransferPayee))
+                    continue
+                }
+                guard !pushedIDs.contains(add.upID) else {
+                    skippedLoggedRowIDs.append(selection.rowID)
+                    continue
+                }
+                transactions.append(
+                    YNABCreateTransaction(
+                        accountID: accountID,
+                        date: add.date,
+                        amount: add.cents * 10,
+                        transferPayeeID: payeeID,
+                        cleared: add.cleared
+                    )
+                )
+                sourceIDs.append([add.upID])
+                continue
+            }
+
             let categoryID = selection.categoryID?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard let categoryID, !categoryID.isEmpty else {

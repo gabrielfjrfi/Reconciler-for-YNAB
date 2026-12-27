@@ -32,6 +32,9 @@ struct ReconcileReport {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
 
+        let sharedAccount = env["SHARED_ACCOUNT"] == "1"
+        let transferLinks = saverLinks(env["SAVER_LINKS"] ?? "")
+
         let up: [UpTransaction]
         let ynab: [YNABTransaction]
         let source: String
@@ -94,11 +97,13 @@ struct ReconcileReport {
             scoreFloor: intValue("SCORE_FLOOR", env, 25),
             shortlistSize: intValue("SHORTLIST_SIZE", env, 5),
             partners: partners,
-            heldStatus: env["HELD_STATUS"] ?? "cleared"
+            heldStatus: env["HELD_STATUS"] ?? "cleared",
+            sharedAccount: sharedAccount,
+            transferLinks: transferLinks
         )
         let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: parameters)
         let report = Report(up: up, ynab: ynab, result: result)
-            .render(source: source, since: since, partners: partners)
+            .render(source: source, since: since, partners: partners, sharedAccount: sharedAccount)
 
         let reportURL = outDir.appending(path: "report.txt")
         try Data(report.utf8).write(to: reportURL)
@@ -146,6 +151,16 @@ struct ReconcileReport {
 
     static func intValue(_ key: String, _ env: [String: String], _ fallback: Int) -> Int {
         env[key].flatMap { Int($0) } ?? fallback
+    }
+
+    /// `<Up id>=<YNAB id>,…`; anything else is ignored.
+    static func saverLinks(_ text: String) -> [String: String] {
+        var links: [String: String] = [:]
+        for pair in text.split(separator: ",") {
+            let ids = pair.split(separator: "=").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if ids.count == 2 { links[ids[0]] = ids[1] }
+        }
+        return links
     }
 
     static func startDate(env: [String: String]) throws -> LocalDate {
@@ -202,13 +217,13 @@ struct Report {
         self.result = result
     }
 
-    func render(source: String, since: LocalDate?, partners: [String]) -> String {
+    func render(source: String, since: LocalDate?, partners: [String], sharedAccount: Bool) -> String {
         var out: [String] = []
         let totals = result.totals
         out.append("YNAB RECONCILER — ENGINE REPORT")
         out.append("Source: \(source)")
         if let since { out.append("Since: \(since)") }
-        out.append("Partners: \(partners.isEmpty ? "(none — every inflow counts as a repayment)" : partners.joined(separator: ", "))")
+        out.append(sharedAccount ? "Shared account: on" : "Partners: \(partners.isEmpty ? "(none — every inflow counts as a repayment)" : partners.joined(separator: ", "))")
         out.append("Transactions: \(result.inputCounts.up) Up, \(result.inputCounts.ynab) YNAB")
         out.append("Up total \(money(totals.upTotalCents)) · YNAB total \(money(totals.ynabTotalCents)) · gap \(money(totals.gapCents))")
         out.append("Balance identity: \(totals.identityHolds ? "holds" : "BROKEN — actions sum to \(money(totals.actionTotalCents))")")
@@ -221,7 +236,7 @@ struct Report {
 
         section(&out, "ENTER IN YNAB", result.adds.count, "In Up, nothing in YNAB behind it.")
         for add in result.adds {
-            out.append("  " + upLine(add.upID))
+            out.append("  " + upLine(add.upID) + (add.transferYNABAccountID == nil ? "" : "  · transfer"))
         }
 
         section(&out, "ENTER YOUR HALF", result.shareBlocks.count, "A partner repayment and the bill it most likely belongs to.")

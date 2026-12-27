@@ -98,6 +98,8 @@ public struct UpTransaction: Decodable, Identifiable, Equatable, Sendable {
     public let heldCents: Int?
     public let categoryID: String?
     public let parentCategoryID: String?
+    /// The other Up account, when this is a transfer between two of them.
+    public let transferAccountID: String?
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -126,6 +128,7 @@ public struct UpTransaction: Decodable, Identifiable, Equatable, Sendable {
     private struct Relationships: Decodable {
         let category: Relationship?
         let parentCategory: Relationship?
+        let transferAccount: Relationship?
     }
 
     private struct Relationship: Decodable {
@@ -151,6 +154,7 @@ public struct UpTransaction: Decodable, Identifiable, Equatable, Sendable {
         heldCents = attributes.holdInfo?.amount?.valueInBaseUnits
         categoryID = relationships?.category?.data?.id
         parentCategoryID = relationships?.parentCategory?.data?.id
+        transferAccountID = relationships?.transferAccount?.data?.id
     }
 }
 

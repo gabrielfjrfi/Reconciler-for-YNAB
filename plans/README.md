@@ -20,7 +20,10 @@ code looks the way it does stays next to the code.
   with `-FixtureRefreshFails`, `-FixtureSessionExpired`,
   `-FixtureSessionExpiredEmpty`, `-FakeExpiredYNABSession` for failure
   paths; `-FixtureRepaidBill` (a bill the app sent, then repaid in full);
-  `-FakeSetupData` (with `-ResetFakeSetup`) for guided setup.
+  `-FakeSetupData` (with `-ResetFakeSetup`) for guided setup;
+  `-FixtureSharedAccount` (a joint Up account with Savers), with
+  `-FixtureSaverLinks` (Shared account on, three Savers linked) and
+  `-FixtureAlreadyInYNAB` (the check before sending finds one entry).
 - **Real data:** the owner runs `scripts/report.sh [--since YYYY-MM-DD]` and
   the coordinator reads `reports/<latest>/report.txt` (gitignored, never
   committed).

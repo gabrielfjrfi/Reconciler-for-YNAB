@@ -20,12 +20,21 @@ public struct UpAccountSummary: Equatable, Sendable {
     /// `TRANSACTIONAL`, `SAVER` or `HOME_LOAN`.
     public let accountType: String
     public let balanceCents: Int
+    /// `INDIVIDUAL` or `JOINT`.
+    public let ownershipType: String?
 
-    public init(id: String, displayName: String, accountType: String, balanceCents: Int) {
+    public init(
+        id: String,
+        displayName: String,
+        accountType: String,
+        balanceCents: Int,
+        ownershipType: String? = nil
+    ) {
         self.id = id
         self.displayName = displayName
         self.accountType = accountType
         self.balanceCents = balanceCents
+        self.ownershipType = ownershipType
     }
 }
 
@@ -165,7 +174,8 @@ public struct UpClient: UpClientProtocol, Sendable {
                     id: account.id,
                     displayName: account.attributes.displayName,
                     accountType: account.attributes.accountType,
-                    balanceCents: account.attributes.balance.valueInBaseUnits
+                    balanceCents: account.attributes.balance.valueInBaseUnits,
+                    ownershipType: account.attributes.ownershipType
                 ))
             }
             guard let next = page.links?.next else { break }
@@ -230,6 +240,7 @@ public struct UpClient: UpClientProtocol, Sendable {
         struct Attributes: Decodable {
             let displayName: String
             let accountType: String
+            let ownershipType: String?
             let balance: Account.Balance
         }
     }

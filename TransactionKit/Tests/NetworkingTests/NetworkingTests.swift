@@ -268,11 +268,53 @@ struct NetworkingTests {
         }
         let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
 
-        let groups = try await client.fetchCategories(planID: "plan")
+        let categoryList = try await client.fetchCategories(planID: "plan")
         let names = try await client.fetchPayees(planID: "plan")
 
-        #expect(groups == [.init(id: "keep", name: "Keep", categories: [.init(id: "visible", name: "Visible")])])
+        #expect(categoryList.readyToAssign == nil)
+        #expect(categoryList.groups == [.init(id: "keep", name: "Keep", categories: [.init(id: "visible", name: "Visible")])])
         #expect(names == ["alpha", "Zulu"])
+    }
+
+    @Test("Ready to Assign is found in YNAB's internal group and kept apart", arguments: [false, true])
+    func readyToAssign(deleted: Bool) async throws {
+        let body = Data(#"{"data":{"category_groups":[{"id":"internal","name":"Internal Master Category","internal":true,"hidden":false,"deleted":false,"categories":[{"id":"rta","name":"Inflow: Ready to Assign","internal":true,"hidden":false,"deleted":\#(deleted)},{"id":"other","name":"Uncategorized","internal":true,"hidden":false,"deleted":false}]},{"id":"keep","name":"Keep","internal":false,"hidden":false,"deleted":false,"categories":[{"id":"visible","name":"Visible","internal":false,"hidden":false,"deleted":false}]}]}}"#.utf8)
+        FakeURLProtocol.configure { _, _ in .init(status: 200, data: body) }
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+
+        let list = try await client.fetchCategories(planID: "plan")
+
+        #expect(list.readyToAssign == (deleted ? nil : YNABCategory(id: "rta", name: "Ready to Assign")))
+        #expect(list.groups.map(\.id) == ["keep"])
+    }
+
+    @Test("A create is never repeated after a server error, only after a rate limit")
+    func createRetries() async throws {
+        let request = YNABCreateRequest(transactions: [
+            YNABCreateTransaction(
+                accountID: "account",
+                date: try LocalDate(isoDate: "2026-09-14"),
+                amount: -10_000,
+                payeeName: "Payee",
+                categoryID: "category",
+                cleared: "cleared"
+            )
+        ])
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+
+        FakeURLProtocol.configure { _, _ in .init(status: 500, data: Data()) }
+        await #expect(throws: NetworkError.serverFailure(statusCode: 500)) {
+            _ = try await client.createTransactions(planID: "plan", request: request)
+        }
+        #expect(FakeURLProtocol.requests().count == 1)
+
+        FakeURLProtocol.configure { _, attempt in
+            attempt == 1
+                ? .init(status: 429, headers: ["Retry-After": "0"], data: Data())
+                : .init(status: 201, data: Data(#"{"data":{"transaction_ids":["created"]}}"#.utf8))
+        }
+        #expect(try await client.createTransactions(planID: "plan", request: request) == ["created"])
+        #expect(FakeURLProtocol.requests().count == 2)
     }
 
     @Test("Typed authentication and resource errors do not include credentials")
@@ -376,7 +418,7 @@ struct NetworkingTests {
     @Test("Up accounts decode and follow pagination")
     func upAccountsPagination() async throws {
         let pageOne = Data(#"{"data":[{"type":"accounts","id":"spending","attributes":{"displayName":"Spending","accountType":"TRANSACTIONAL","balance":{"currencyCode":"AUD","value":"125.36","valueInBaseUnits":12536}}}],"links":{"prev":null,"next":"https://up.test/accounts?page[after]=abc"}}"#.utf8)
-        let pageTwo = Data(#"{"data":[{"type":"accounts","id":"saver","attributes":{"displayName":"Rainy day","accountType":"SAVER","balance":{"currencyCode":"AUD","value":"-4.00","valueInBaseUnits":-400}}}],"links":{"prev":null,"next":null}}"#.utf8)
+        let pageTwo = Data(#"{"data":[{"type":"accounts","id":"saver","attributes":{"displayName":"Rainy day","accountType":"SAVER","ownershipType":"JOINT","balance":{"currencyCode":"AUD","value":"-4.00","valueInBaseUnits":-400}}}],"links":{"prev":null,"next":null}}"#.utf8)
         FakeURLProtocol.configure { request, _ in
             request.url?.query?.contains("page") == true
                 ? .init(status: 200, data: pageTwo)
@@ -388,7 +430,7 @@ struct NetworkingTests {
 
         #expect(accounts == [
             UpAccountSummary(id: "spending", displayName: "Spending", accountType: "TRANSACTIONAL", balanceCents: 12_536),
-            UpAccountSummary(id: "saver", displayName: "Rainy day", accountType: "SAVER", balanceCents: -400)
+            UpAccountSummary(id: "saver", displayName: "Rainy day", accountType: "SAVER", balanceCents: -400, ownershipType: "JOINT")
         ])
         #expect(FakeURLProtocol.requests().count == 2)
         #expect(FakeURLProtocol.requests().first?.url?.path == "/accounts")
@@ -427,13 +469,16 @@ struct NetworkingTests {
 
     @Test("YNAB accounts drop deleted and closed ones and convert balances")
     func ynabAccountsFiltered() async throws {
-        let response = Data(#"{"data":{"accounts":[{"id":"open","name":"Everyday","type":"checking","on_budget":true,"closed":false,"deleted":false,"balance":-6211640},{"id":"closed","name":"Old card","type":"creditCard","closed":true,"deleted":false,"balance":0},{"id":"deleted","name":"Gone","type":"savings","closed":false,"deleted":true,"balance":1000}],"server_knowledge":1}}"#.utf8)
+        let response = Data(#"{"data":{"accounts":[{"id":"open","name":"Everyday","type":"checking","on_budget":true,"transfer_payee_id":"payee-open","closed":false,"deleted":false,"balance":-6211640},{"id":"tracking","name":"Shares","type":"otherAsset","on_budget":false,"transfer_payee_id":"payee-tracking","closed":false,"deleted":false,"balance":0},{"id":"closed","name":"Old card","type":"creditCard","closed":true,"deleted":false,"balance":0},{"id":"deleted","name":"Gone","type":"savings","closed":false,"deleted":true,"balance":1000}],"server_knowledge":1}}"#.utf8)
         FakeURLProtocol.configure { _, _ in .init(status: 200, data: response) }
         let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
 
         let accounts = try await client.fetchAccounts(planID: "plan-id")
 
-        #expect(accounts == [YNABAccountSummary(id: "open", name: "Everyday", type: "checking", balanceCents: -621_164)])
+        #expect(accounts == [
+            YNABAccountSummary(id: "open", name: "Everyday", type: "checking", balanceCents: -621_164, onBudget: true, transferPayeeID: "payee-open"),
+            YNABAccountSummary(id: "tracking", name: "Shares", type: "otherAsset", balanceCents: 0, onBudget: false, transferPayeeID: "payee-tracking")
+        ])
         #expect(FakeURLProtocol.requests().map { $0.url?.path } == ["/v1/plans/plan-id/accounts"])
     }
 

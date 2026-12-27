@@ -11,6 +11,16 @@ public struct ReconciliationParameters: Equatable, Sendable {
     public var partners: [String]
     public var heldStatus: String
     public var splitDecisions: [String: SplitDecision]
+    /// A joint account: nobody repays anybody, so every shared-cost pass
+    /// (1s, 1p, 3, 4, 4f, 5, 4r) is skipped and `partners` and
+    /// `splitDecisions` are ignored.
+    public var sharedAccount: Bool
+    /// Up account id to YNAB account id, for the Savers that YNAB tracks. A
+    /// move to or from one of them is a transfer (pass 1t).
+    public var transferLinks: [String: String]
+    /// Up account ids of the owner's Savers that aren't linked. A move to or
+    /// from one can match a YNAB row, but is never a bill or a repayment.
+    public var unlinkedSavers: Set<String>
 
     public init(
         tolerance: Int = 7,
@@ -22,7 +32,10 @@ public struct ReconciliationParameters: Equatable, Sendable {
         shortlistSize: Int = 5,
         partners: [String] = [],
         heldStatus: String = "cleared",
-        splitDecisions: [String: SplitDecision] = [:]
+        splitDecisions: [String: SplitDecision] = [:],
+        sharedAccount: Bool = false,
+        transferLinks: [String: String] = [:],
+        unlinkedSavers: Set<String> = []
     ) {
         self.tolerance = tolerance
         self.reimbursementWindow = reimbursementWindow
@@ -34,6 +47,9 @@ public struct ReconciliationParameters: Equatable, Sendable {
         self.partners = partners
         self.heldStatus = heldStatus
         self.splitDecisions = splitDecisions
+        self.sharedAccount = sharedAccount
+        self.transferLinks = transferLinks
+        self.unlinkedSavers = unlinkedSavers
     }
 }
 
@@ -119,6 +135,8 @@ public struct AddAction: Equatable, Sendable {
     public let date: LocalDate
     public let status: String
     public let cleared: String
+    /// The linked YNAB account on the other side, when this is a transfer.
+    public var transferYNABAccountID: String? = nil
 }
 
 public struct QueryAction: Equatable, Sendable {
@@ -229,9 +247,21 @@ public struct Reconciler: Sendable {
         for transaction in filteredYNAB {
             warnings.append(contentsOf: transaction.moneyConversion.warnings)
         }
-        if parameters.partners.isEmpty {
+        if parameters.partners.isEmpty, !parameters.sharedAccount {
             warnings.append(.noPartnersConfigured)
         }
+
+        // Pass 1t: a move to or from a linked Saver matches only a YNAB
+        // transfer to that same account. What is left on either side is held
+        // back from every pass but 6, so a move never pairs with a purchase
+        // or an entry made as spending (SPEC §3, §8).
+        let transfers = try matchTransfers(
+            up: up,
+            ynab: filteredYNAB,
+            links: parameters.transferLinks,
+            tolerance: parameters.tolerance,
+            checkCancellation: checkCancellation
+        )
 
         // Pass 1 runs in stages. Matches and shared costs already in YNAB
         // whose names agree go first, claimed together with payments to a
@@ -241,11 +271,13 @@ public struct Reconciler: Sendable {
         // or by a same-merchant bill a week away (SPEC §3, §8).
         let directProgress = passProgress(.directMatches, number: 1, reporter: progress)
         let namedFirst = try matchNamedDirectAndSplits(
-            up: up,
-            ynab: filteredYNAB,
+            up: transfers.ordinaryUp,
+            ynab: transfers.ordinaryYNAB,
             tolerance: parameters.tolerance,
             reimbursementWindow: parameters.reimbursementWindow,
             partners: parameters.partners,
+            sharedAccount: parameters.sharedAccount,
+            unlinkedSavers: parameters.unlinkedSavers,
             checkCancellation: checkCancellation,
             progress: directProgress
         )
@@ -265,41 +297,59 @@ public struct Reconciler: Sendable {
             checkCancellation: checkCancellation,
             progress: directProgress
         )
+        // The owner's own money moving to or from a Saver is never a bill or a
+        // repayment, so what pass 1 leaves of it skips passes 2 to 4r.
+        let saverMoves = direct.remainingUp.filter { isSaverMove($0, savers: parameters.unlinkedSavers) }
         let reversals = try matchZeroNet(
-            up: direct.remainingUp,
+            up: direct.remainingUp.filter { !isSaverMove($0, savers: parameters.unlinkedSavers) },
             window: parameters.reimbursementWindow,
             requireSameMerchant: true,
             partners: nil,
             checkCancellation: checkCancellation,
             progress: passProgress(.reversals, number: 2, reporter: progress)
         )
-        let existing = try matchExistingSplits(
-            up: reversals.remaining,
-            ynab: direct.remainingYNAB,
-            tolerance: parameters.tolerance,
-            reimbursementWindow: parameters.reimbursementWindow,
-            requireAlikeNames: false,
-            checkCancellation: checkCancellation,
-            progress: passProgress(.existingSplits, number: 3, reporter: progress)
-        )
-        var shortlisted = try buildShareBlocks(
-            up: existing.remainingUp,
-            parameters: parameters,
-            checkCancellation: checkCancellation,
-            progress: passProgress(.sharedCosts, number: 4, reporter: progress)
-        )
+        let existingProgress = passProgress(.existingSplits, number: 3, reporter: progress)
+        let existing: ExistingResult
+        if parameters.sharedAccount {
+            existing = .init(matches: [], remainingUp: reversals.remaining, remainingYNAB: direct.remainingYNAB)
+            existingProgress(0, 0)
+        } else {
+            existing = try matchExistingSplits(
+                up: reversals.remaining,
+                ynab: direct.remainingYNAB,
+                tolerance: parameters.tolerance,
+                reimbursementWindow: parameters.reimbursementWindow,
+                requireAlikeNames: false,
+                checkCancellation: checkCancellation,
+                progress: existingProgress
+            )
+        }
+        let sharedCostProgress = passProgress(.sharedCosts, number: 4, reporter: progress)
+        var shortlisted: ShortlistResult
+        if parameters.sharedAccount {
+            shortlisted = .init(blocks: [], claimedIDs: [])
+            sharedCostProgress(0, 0)
+        } else {
+            shortlisted = try buildShareBlocks(
+                up: existing.remainingUp,
+                parameters: parameters,
+                checkCancellation: checkCancellation,
+                progress: sharedCostProgress
+            )
+        }
 
         // A repayment left without a convincing unentered bill may be half of
         // one already in YNAB at the full price: that row needs correcting.
         let upByID = Dictionary(up.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ynabByID = Dictionary(filteredYNAB.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let matchedPairs: [(UpTransaction, YNABTransaction)] = (named + direct.matches).compactMap { match in
-            guard let bank = upByID[match.upID], let budget = ynabByID[match.ynabID] else { return nil }
+            guard let bank = upByID[match.upID], let budget = ynabByID[match.ynabID],
+                  !isSaverMove(bank, savers: parameters.unlinkedSavers) else { return nil }
             return (bank, budget)
         }
         let blockIDs = Set(shortlisted.blocks.map(\.depositID))
         let openBlockIDs = Set(shortlisted.blocks.filter { $0.chosenPurchaseID == nil && !$0.tied }.map(\.depositID))
-        let fullPriceDeposits = existing.remainingUp.filter { deposit in
+        let fullPriceDeposits = parameters.sharedAccount ? [] : existing.remainingUp.filter { deposit in
             let decision = parameters.splitDecisions[deposit.id]
             return deposit.money.cents > 0
                 && isPartner(deposit, partners: parameters.partners)
@@ -316,18 +366,25 @@ public struct Reconciler: Sendable {
         let claimed = shortlisted.claimedIDs.union(fullPrice.usedIDs)
 
         let availableForRepayment = existing.remainingUp.filter { !claimed.contains($0.id) }
-        let repaid = try matchZeroNet(
-            up: availableForRepayment,
-            window: parameters.reimbursementWindow,
-            requireSameMerchant: false,
-            partners: parameters.partners,
-            checkCancellation: checkCancellation,
-            progress: passProgress(.repayments, number: 5, reporter: progress)
-        )
+        let repaymentProgress = passProgress(.repayments, number: 5, reporter: progress)
+        let repaid: ZeroNetResult
+        if parameters.sharedAccount {
+            repaid = .init(matches: [], remaining: availableForRepayment)
+            repaymentProgress(0, 0)
+        } else {
+            repaid = try matchZeroNet(
+                up: availableForRepayment,
+                window: parameters.reimbursementWindow,
+                requireSameMerchant: false,
+                partners: parameters.partners,
+                checkCancellation: checkCancellation,
+                progress: repaymentProgress
+            )
+        }
         // Pass 4r: a partner repaid in full a bill YNAB already holds at the
         // full price. It runs after pass 5 so an unentered bill of the same
         // amount keeps priority; the YNAB row should go to 0.00.
-        let fullRepaidDeposits = repaid.remaining.filter { deposit in
+        let fullRepaidDeposits = parameters.sharedAccount ? [] : repaid.remaining.filter { deposit in
             let decision = parameters.splitDecisions[deposit.id]
             return deposit.money.cents > 0
                 && isPartner(deposit, partners: parameters.partners)
@@ -343,8 +400,9 @@ public struct Reconciler: Sendable {
         shortlisted.blocks.removeAll { fullRepaid.usedIDs.contains($0.depositID) }
 
         let amended = try matchCorrections(
-            up: repaid.remaining.filter { !fullRepaid.usedIDs.contains($0.id) },
-            ynab: existing.remainingYNAB,
+            up: repaid.remaining.filter { !fullRepaid.usedIDs.contains($0.id) } + saverMoves + transfers.heldUp,
+            ynab: existing.remainingYNAB + transfers.heldYNAB,
+            transferLinks: parameters.transferLinks,
             days: parameters.amendDays,
             centsTolerance: parameters.amendToleranceCents,
             checkCancellation: checkCancellation,
@@ -361,7 +419,8 @@ public struct Reconciler: Sendable {
                     cents: $0.money.cents,
                     date: $0.date,
                     status: $0.status,
-                    cleared: $0.status == "HELD" ? parameters.heldStatus : "cleared"
+                    cleared: $0.status == "HELD" ? parameters.heldStatus : "cleared",
+                    transferYNABAccountID: $0.transferAccountID.flatMap { parameters.transferLinks[$0] }
                 )
             }
             .sorted { $0.upID < $1.upID }
@@ -389,7 +448,7 @@ public struct Reconciler: Sendable {
         )
 
         return Reconciliation(
-            matched: (named + direct.matches).sorted { $0.upID < $1.upID },
+            matched: (transfers.matches + named + direct.matches).sorted { $0.upID < $1.upID },
             reversals: reversals.matches.sorted { $0.purchaseID < $1.purchaseID },
             splitsInYNAB: (namedSplits + existing.matches).sorted { $0.ynabID < $1.ynabID },
             repaid: repaid.matches.sorted { $0.purchaseID < $1.purchaseID },
@@ -425,6 +484,77 @@ private extension Reconciler {
         let matches: [DirectMatch]
         let remainingUp: [UpTransaction]
         let remainingYNAB: [YNABTransaction]
+    }
+
+    struct TransferResult {
+        let matches: [DirectMatch]
+        /// Unmatched moves to or from a linked Saver, and unmatched YNAB
+        /// transfers to a linked account. Only pass 6 sees these.
+        let heldUp: [UpTransaction]
+        let heldYNAB: [YNABTransaction]
+        let ordinaryUp: [UpTransaction]
+        let ordinaryYNAB: [YNABTransaction]
+    }
+
+    /// Pass 1t: same signed amount, within `tolerance` days, and the YNAB row
+    /// is a transfer to the account the Up Saver is linked to. One-to-one,
+    /// ranked by date gap, Up date, Up id, YNAB id.
+    func matchTransfers(
+        up: [UpTransaction],
+        ynab: [YNABTransaction],
+        links: [String: String],
+        tolerance: Int,
+        checkCancellation: () throws -> Void
+    ) throws -> TransferResult {
+        guard !links.isEmpty else {
+            return .init(matches: [], heldUp: [], heldYNAB: [], ordinaryUp: up, ordinaryYNAB: ynab)
+        }
+        let linkedAccounts = Set(links.values)
+        let moves = up.filter { linkedAccount($0, links: links) != nil }
+        let rows = ynab.filter { $0.transferAccountID.map(linkedAccounts.contains) ?? false }
+        let moveIDs = Set(moves.map(\.id))
+        let rowIDs = Set(rows.map(\.id))
+        var candidates: [DirectCandidate] = []
+        for move in moves {
+            try checkCancellation()
+            let account = linkedAccount(move, links: links)
+            for row in rows where row.transferAccountID == account && row.money == move.money {
+                let gap = abs(move.date.days(to: row.date))
+                guard gap <= tolerance else { continue }
+                candidates.append(.init(gap: gap, up: move, ynab: row))
+            }
+        }
+        candidates.sort {
+            if $0.gap != $1.gap { return $0.gap < $1.gap }
+            if $0.up.date != $1.up.date { return $0.up.date < $1.up.date }
+            if $0.up.id != $1.up.id { return $0.up.id < $1.up.id }
+            return $0.ynab.id < $1.ynab.id
+        }
+        var usedUp: Set<String> = []
+        var usedYNAB: Set<String> = []
+        var matches: [DirectMatch] = []
+        for candidate in candidates {
+            guard !usedUp.contains(candidate.up.id), !usedYNAB.contains(candidate.ynab.id) else { continue }
+            usedUp.insert(candidate.up.id)
+            usedYNAB.insert(candidate.ynab.id)
+            matches.append(candidate.match)
+        }
+        return .init(
+            matches: matches,
+            heldUp: moves.filter { !usedUp.contains($0.id) },
+            heldYNAB: rows.filter { !usedYNAB.contains($0.id) },
+            ordinaryUp: up.filter { !moveIDs.contains($0.id) },
+            ordinaryYNAB: ynab.filter { !rowIDs.contains($0.id) }
+        )
+    }
+
+    /// The YNAB account a move goes to or comes from, when its Saver is linked.
+    func linkedAccount(_ transaction: UpTransaction, links: [String: String]) -> String? {
+        transaction.transferAccountID.flatMap { links[$0] }
+    }
+
+    func isSaverMove(_ transaction: UpTransaction, savers: Set<String>) -> Bool {
+        transaction.transferAccountID.map(savers.contains) ?? false
     }
 
     struct DirectCandidate {
@@ -520,6 +650,8 @@ private extension Reconciler {
         tolerance: Int,
         reimbursementWindow: Int,
         partners: [String],
+        sharedAccount: Bool,
+        unlinkedSavers: Set<String>,
         checkCancellation: () throws -> Void,
         progress: (Int, Int) -> Void
     ) throws -> NamedFirstResult {
@@ -531,8 +663,8 @@ private extension Reconciler {
             checkCancellation: checkCancellation,
             progress: progress
         )
-        let triples = try existingSplitCandidates(
-            up: up,
+        let triples = sharedAccount ? [] : try existingSplitCandidates(
+            up: up.filter { !isSaverMove($0, savers: unlinkedSavers) },
             ynab: ynab,
             tolerance: tolerance,
             reimbursementWindow: reimbursementWindow,
@@ -544,7 +676,7 @@ private extension Reconciler {
         // for, so its name can never agree. An empty partner list means "every
         // inflow may be a repayment"; it does not make every outflow a payment
         // to a partner.
-        let partnerPairs = partners.isEmpty ? [] : try directCandidates(
+        let partnerPairs = sharedAccount || partners.isEmpty ? [] : try directCandidates(
             up: up.filter { $0.money.cents < 0 && isPartner($0, partners: partners) },
             ynab: ynab,
             tolerance: tolerance,
@@ -963,22 +1095,28 @@ private extension Reconciler {
     func matchCorrections(
         up: [UpTransaction],
         ynab: [YNABTransaction],
+        transferLinks: [String: String],
         days: Int,
         centsTolerance: Int,
         checkCancellation: () throws -> Void,
         progress: (Int, Int) -> Void
     ) throws -> CorrectionResult {
         let upByAmount = Dictionary(grouping: up, by: { $0.money.cents })
+        let linkedAccounts = Set(transferLinks.values)
         var candidates: [CorrectionCandidate] = []
         progress(0, ynab.count)
         for (budgetIndex, budget) in ynab.enumerated() {
             try checkCancellation()
+            // A transfer is only a typo of a move to the same account, and an
+            // ordinary entry only of an ordinary transaction.
+            let budgetAccount = budget.transferAccountID.flatMap { linkedAccounts.contains($0) ? $0 : nil }
             let lower = budget.money.cents - centsTolerance
             let upper = budget.money.cents + centsTolerance
             for amount in lower...upper where amount != budget.money.cents {
                 if (amount - lower).isMultiple(of: 128) { try checkCancellation() }
                 for bank in upByAmount[amount] ?? [] {
                     guard (budget.money.cents < 0) == (bank.money.cents < 0) else { continue }
+                    guard linkedAccount(bank, links: transferLinks) == budgetAccount else { continue }
                 let difference = abs(bank.money.cents - budget.money.cents)
                 let gap = abs(bank.date.days(to: budget.date))
                 guard difference > 0, difference <= centsTolerance, gap <= days else { continue }

@@ -75,7 +75,7 @@ struct YNABPayloadBuilderTests {
             )
         )
 
-        #expect(prepared.request.transactions.first?.payeeName.count == 200)
+        #expect(prepared.request.transactions.first?.payeeName?.count == 200)
     }
 
     @Test("A logged id skips its entire row, including either id of a share")
@@ -160,6 +160,80 @@ struct YNABPayloadBuilderTests {
                 heldStatus: "uncleared",
                 splitDecisions: ["repayment": .purchase(id: "purchase")]
             )
+        )
+        return Fixture(up: up, reconciliation: reconciliation)
+    }
+
+    @Test("A linked transfer is sent with a transfer payee and nothing else to choose")
+    func transferPayload() throws {
+        let fixture = try transferFixture()
+        let prepared = YNABPayloadBuilder().build(
+            reconciliation: fixture.reconciliation,
+            upTransactions: fixture.up,
+            selections: [.init(rowID: "move", categoryID: nil, payee: "")],
+            accountID: "account",
+            heldStatus: "uncleared",
+            pushedIDs: [],
+            transferPayeeIDs: ["ynab-a": "payee-a"]
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let transaction = try #require(prepared.request.transactions.first)
+        let json = String(decoding: try encoder.encode(transaction), as: UTF8.self)
+
+        #expect(json == #"{"account_id":"account","amount":-300000,"approved":true,"cleared":"cleared","date":"2026-09-14","memo":"Added by Reconciler for YNAB","payee_id":"payee-a"}"#)
+        #expect(prepared.rejections.isEmpty)
+        #expect(prepared.sourceIDs == [["move"]])
+    }
+
+    @Test("An ordinary transaction has no payee ID in its JSON")
+    func ordinaryPayload() throws {
+        let fixture = try addFixture(cents: -1_234)
+        let prepared = build(fixture, selection: .init(rowID: "purchase", categoryID: "groceries", payee: "Market"))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let transaction = try #require(prepared.request.transactions.first)
+        let json = String(decoding: try encoder.encode(transaction), as: UTF8.self)
+
+        #expect(json == #"{"account_id":"account","amount":-12340,"approved":true,"category_id":"groceries","cleared":"cleared","date":"2026-09-14","memo":"Added by Reconciler for YNAB","payee_name":"Market"}"#)
+    }
+
+    @Test("A transfer with no known payee, or to an unlinked Saver, is never sent")
+    func transferRejections() throws {
+        let linked = try transferFixture()
+        let noPayee = YNABPayloadBuilder().build(
+            reconciliation: linked.reconciliation,
+            upTransactions: linked.up,
+            selections: [.init(rowID: "move", categoryID: "groceries", payee: "Saver")],
+            accountID: "account",
+            heldStatus: "uncleared",
+            pushedIDs: []
+        )
+        #expect(noPayee.request.transactions.isEmpty)
+        #expect(noPayee.rejections == [.init(rowID: "move", reason: .missingTransferPayee)])
+
+        let ordinary = try addFixture(cents: -1_234)
+        let unlinked = YNABPayloadBuilder().build(
+            reconciliation: ordinary.reconciliation,
+            upTransactions: ordinary.up,
+            selections: [.init(rowID: "purchase", categoryID: "groceries", payee: "Saver")],
+            accountID: "account",
+            heldStatus: "uncleared",
+            pushedIDs: [],
+            unlinkedSaverUpIDs: ["purchase"]
+        )
+        #expect(unlinked.request.transactions.isEmpty)
+        #expect(unlinked.rejections == [.init(rowID: "purchase", reason: .unlinkedSaver)])
+    }
+
+    private func transferFixture() throws -> Fixture {
+        let up = try decodeUp([
+            #"{"id":"move","attributes":{"status":"SETTLED","description":"Transfer to A","rawText":null,"transactionType":"Transfer","createdAt":"2026-09-14T12:00:00+10:00","amount":{"valueInBaseUnits":-30000}},"relationships":{"transferAccount":{"data":{"id":"saver-a"}}}}"#
+        ])
+        let reconciliation = Reconciler().reconcile(
+            up: up,
+            ynab: [],
+            parameters: .init(sharedAccount: true, transferLinks: ["saver-a": "ynab-a"])
         )
         return Fixture(up: up, reconciliation: reconciliation)
     }

@@ -320,7 +320,7 @@ struct YNABSignInTests {
         func fetchTransactions(planID: String, accountID: String, since: LocalDate) async throws -> [YNABTransaction] {
             throw NotUsed()
         }
-        func fetchCategories(planID: String) async throws -> [YNABCategoryGroup] { throw NotUsed() }
+        func fetchCategories(planID: String) async throws -> YNABCategoryList { throw NotUsed() }
         func fetchPayees(planID: String) async throws -> [String] { throw NotUsed() }
         func createTransactions(planID: String, request: YNABCreateRequest) async throws -> [String] {
             throw NotUsed()
@@ -986,7 +986,7 @@ struct GuidedSetupTests {
         func fetchTransactions(planID: String, accountID: String, since: LocalDate) async throws -> [YNABTransaction] {
             throw NotUsed()
         }
-        func fetchCategories(planID: String) async throws -> [YNABCategoryGroup] { throw NotUsed() }
+        func fetchCategories(planID: String) async throws -> YNABCategoryList { throw NotUsed() }
         func fetchPayees(planID: String) async throws -> [String] { throw NotUsed() }
         func createTransactions(planID: String, request: YNABCreateRequest) async throws -> [String] {
             throw NotUsed()
@@ -1686,6 +1686,8 @@ struct ReviewDemoTests {
                 body = #"{"data":{"category_groups":[]}}"#
             } else if path.hasSuffix("/payees") {
                 body = #"{"data":{"payees":[]}}"#
+            } else if path.hasSuffix("/accounts") {
+                body = #"{"data":{"accounts":[]}}"#
             } else {
                 body = #"{"data":{"account":{"balance":0}}}"#
             }
@@ -1765,7 +1767,7 @@ struct ReviewDemoTests {
         let client = ReviewUpClient()
         let accounts = try await client.fetchAccounts()
         #expect(accounts == [
-            UpAccountSummary(id: "review-spending", displayName: "Spending", accountType: "TRANSACTIONAL", balanceCents: 123_456)
+            UpAccountSummary(id: "review-spending", displayName: "Spending", accountType: "TRANSACTIONAL", balanceCents: 123_456, ownershipType: "INDIVIDUAL")
         ])
         #expect(try await client.fetchBalanceCents(accountID: nil) == 123_456)
     }

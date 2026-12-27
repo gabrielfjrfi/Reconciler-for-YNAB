@@ -4,7 +4,7 @@ import TransactionKit
 public protocol YNABClientProtocol: Sendable {
     func fetchBalanceCents(planID: String, accountID: String) async throws -> Int
     func fetchTransactions(planID: String, accountID: String, since: LocalDate) async throws -> [YNABTransaction]
-    func fetchCategories(planID: String) async throws -> [YNABCategoryGroup]
+    func fetchCategories(planID: String) async throws -> YNABCategoryList
     func fetchPayees(planID: String) async throws -> [String]
     func createTransactions(planID: String, request: YNABCreateRequest) async throws -> [String]
     func fetchPlans() async throws -> [YNABPlanSummary]
@@ -30,12 +30,38 @@ public struct YNABAccountSummary: Equatable, Sendable {
     public let name: String
     public let type: String
     public let balanceCents: Int
+    /// False for a tracking account. A transfer to one needs a category.
+    public let onBudget: Bool
+    /// The payee that makes a transaction a transfer to this account.
+    public let transferPayeeID: String?
 
-    public init(id: String, name: String, type: String, balanceCents: Int) {
+    public init(
+        id: String,
+        name: String,
+        type: String,
+        balanceCents: Int,
+        onBudget: Bool = true,
+        transferPayeeID: String? = nil
+    ) {
         self.id = id
         self.name = name
         self.type = type
         self.balanceCents = balanceCents
+        self.onBudget = onBudget
+        self.transferPayeeID = transferPayeeID
+    }
+}
+
+/// The categories a person can choose from.
+public struct YNABCategoryList: Equatable, Sendable {
+    public let groups: [YNABCategoryGroup]
+    /// Where income goes. YNAB keeps it in an internal group, so it is kept
+    /// apart from `groups`: it is only right for money coming in.
+    public let readyToAssign: YNABCategory?
+
+    public init(groups: [YNABCategoryGroup], readyToAssign: YNABCategory?) {
+        self.groups = groups
+        self.readyToAssign = readyToAssign
     }
 }
 
@@ -108,7 +134,7 @@ public struct YNABClient: YNABClientProtocol, Sendable {
         return response.normalizedTransactions().values
     }
 
-    public func fetchCategories(planID: String) async throws -> [YNABCategoryGroup] {
+    public func fetchCategories(planID: String) async throws -> YNABCategoryList {
         let data = try await fetchWithPlanFallback(planID: planID, suffix: "categories")
         let response: CategoryResponse = try decode(data)
         let groups = response.data.categoryGroups.compactMap { group -> YNABCategoryGroup? in
@@ -121,7 +147,15 @@ public struct YNABClient: YNABClientProtocol, Sendable {
             return YNABCategoryGroup(id: group.id, name: group.name, categories: categories)
         }
         if let cache { try await cache.store(data, for: .ynabCategories(planID: planID)) }
-        return groups
+        let readyToAssign = response.data.categoryGroups.lazy
+            .flatMap { group in group.categories.map { (group: group, category: $0) } }
+            .first { group, category in
+                category.name == "Inflow: Ready to Assign"
+                    && (group.internalFlag || category.internalFlag)
+                    && !group.deleted && !category.deleted
+            }
+            .map { YNABCategory(id: $0.category.id, name: "Ready to Assign") }
+        return YNABCategoryList(groups: groups, readyToAssign: readyToAssign)
     }
 
     public func fetchPayees(planID: String) async throws -> [String] {
@@ -178,7 +212,9 @@ public struct YNABClient: YNABClientProtocol, Sendable {
                     id: $0.id,
                     name: $0.name,
                     type: $0.type,
-                    balanceCents: Money.fromYNAB(milliunits: $0.balance, transactionID: "account:\($0.id)").money.cents
+                    balanceCents: Money.fromYNAB(milliunits: $0.balance, transactionID: "account:\($0.id)").money.cents,
+                    onBudget: $0.onBudget ?? false,
+                    transferPayeeID: $0.transferPayeeID
                 )
             }
     }
@@ -235,8 +271,11 @@ public struct YNABClient: YNABClientProtocol, Sendable {
         body: Data
     ) async throws -> Data {
         let url = baseURL.appending(path: "\(noun)/\(planID)/\(suffix)")
+        // After a 5xx, YNAB may already have saved these. Repeating the
+        // request could enter them twice.
         return try await httpClient.execute(
-            .authenticated(url: url, token: token, method: "POST", body: body)
+            .authenticated(url: url, token: token, method: "POST", body: body),
+            retriesServerErrors: false
         )
     }
 
@@ -305,6 +344,14 @@ private struct AccountsResponse: Decodable {
         let closed: Bool
         let deleted: Bool
         let balance: Int
+        let onBudget: Bool?
+        let transferPayeeID: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name, type, closed, deleted, balance
+            case onBudget = "on_budget"
+            case transferPayeeID = "transfer_payee_id"
+        }
     }
 }
 

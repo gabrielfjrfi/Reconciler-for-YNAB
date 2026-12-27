@@ -82,7 +82,7 @@ struct ReconcileView: View {
                         .listRowBackground(AppTheme.featureCard.opacity(0.98))
                     }
                     if model.hasNoDiscrepancies {
-                        Text("No gap between UP and YNAB.")
+                        Text(model.isJointUpAccount ? "No gap between 2Up and YNAB." : "No gap between UP and YNAB.")
                             .font(.body)
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity, alignment: .center)

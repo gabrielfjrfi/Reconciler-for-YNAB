@@ -6,6 +6,8 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- The balances card says "2Up" instead of "Up" when the chosen account is a
+  joint one. [027]
 - The app opens with a greeting on a clear screen instead of the "Ready to
   reconcile" card. Pull down to see where you stand, as before. [026]
 - Settings fits on one screen: start date, Shared account, Accounts, Advanced

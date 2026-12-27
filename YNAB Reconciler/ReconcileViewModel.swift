@@ -592,6 +592,13 @@ final class ReconcileViewModel {
 
     // MARK: Shared account
 
+    /// Whether Up says the chosen account is a joint (2Up) one. It names the account on the
+    /// balances card and doesn't depend on the Shared account setting.
+    var isJointUpAccount: Bool {
+        !settings.upAccountID.isEmpty
+            && upAccounts.first { $0.id == settings.upAccountID }?.ownershipType == "JOINT"
+    }
+
     /// Asked once per Up account, when Up says what kind it is and the setting doesn't fit.
     var sharedAccountQuestion: SharedAccountQuestion? {
         guard !isSampleMode,

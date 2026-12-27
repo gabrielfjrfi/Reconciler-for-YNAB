@@ -91,8 +91,8 @@ tests. Keep it free of everything else so those tests stay fast and total.
 Re-running the reconciler on every pick change is simpler than mutating the
 result in place, and cheap at this scale.
 
-The "Savers" section compares balances from the two account lists. It is
-separate from the engine: it never affects the balance identity, the totals or
+The Saver rows in the balances card compare balances from the two account lists. They are
+separate from the engine: they never affect the balance identity, the totals or
 what can be sent.
 
 ## Savers and shared accounts

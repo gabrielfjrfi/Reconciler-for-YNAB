@@ -58,6 +58,13 @@ hidden or deleted categories don't count.
 screen. The year is added when the date is more than six months away. Sentences
 about corrections use the full date, because the person looks for it in YNAB.
 
+### 6. Savers (added 2026-12-27)
+Replaces the "Savers" section of plan 022. In the balances card, under the
+balances: "✓ 7 Savers match" on one line, which opens the full list on a tap.
+A Saver that differs, waits for a transfer or isn't linked gets its own row, as
+worded today, followed by "✓ 6 other Savers match". `SaverSummary` in
+`SaverBalances.swift` splits them; the comparison itself doesn't change.
+
 ## Must not change
 The engine, its fixtures, the payload, the check before sending, the pushed log,
 what can be sent, and automatic ticking of linked transfers. No widgets,
@@ -73,8 +80,10 @@ With `-FixtureSharedAccount -FixtureSaverLinks`:
 4. Tapping a complete entry opens Transaction details.
 5. Tapping "Transfer to Car" opens Saver links.
 6. Review shows "Groceries · 4 Jan" and the button says "Send to YNAB".
+7. The balances card shows Rainy day, Car and Holiday, then "1 other Saver
+   matches"; tapping that line shows Home.
 With `-FixtureData`, after a refresh:
-7. The four groups use the new names and an unpaired repayment says "What was
+8. The four groups use the new names and an unpaired repayment says "What was
    this for?" or "Two purchases fit equally. Choose one.".
 
 ## Tests

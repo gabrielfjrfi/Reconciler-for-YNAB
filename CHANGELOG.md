@@ -11,6 +11,8 @@ release, the section is renamed to the version and becomes the App Store
 - The app suggests the category you last used for a payee. Tap the orange circle
   to confirm it, or the entry to choose another. [024]
 - Categories open in a card that slides up, with suggestions on top. [024]
+- Savers take one line while they all match. Only one that differs gets its
+  own row, under the balances. [024]
 - Friendlier labels, such as "These amounts don't match" and "In YNAB, but not
   in Up", and dates written as "Today" or "4 Jan". [024]
 - Shared account: for a joint Up account, amounts are always entered in full

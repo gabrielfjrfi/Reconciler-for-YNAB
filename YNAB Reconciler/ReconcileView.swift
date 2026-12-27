@@ -29,6 +29,7 @@ struct ReconcileView: View {
                             totals: reconciliation.totals,
                             accountBalances: model.accountBalances
                         )
+                        SaverBalanceRows(summary: SaverSummary(model.saverBalances), model: model)
                     }
                     .listRowBackground(AppTheme.featureCard.opacity(0.98))
                     if let question = model.sharedAccountQuestion {
@@ -71,10 +72,6 @@ struct ReconcileView: View {
                         ActionGroupSection(group: group, model: model) { row in
                             RowDetailView(model: model, row: row)
                         }
-                    }
-                    let saverBalances = model.saverBalances
-                    if !saverBalances.isEmpty {
-                        SaverBalancesSection(balances: saverBalances, model: model)
                     }
                     ForEach(groups.filter { $0.id == .sent }) { group in
                         SentHistorySection(group: group)
@@ -263,37 +260,60 @@ private struct SharedAccountCard: View {
     }
 }
 
-/// Each Saver's balance in Up beside its YNAB account. Information only: nothing here is sent.
-private struct SaverBalancesSection: View {
-    let balances: [SaverBalance]
+/// The Savers, under the balances they belong with: one line while they all match, and a line of
+/// its own for each one that doesn't. Information only: nothing here is sent.
+private struct SaverBalanceRows: View {
+    let summary: SaverSummary
     let model: ReconcileViewModel
+    @State private var isExpanded = false
 
     var body: some View {
-        Section {
-            ForEach(balances) { balance in
-                if balance.status == .unlinked {
-                    CardNavigationLink {
-                        SaverLinksView(model: model)
-                    } label: {
-                        SaverBalanceRow(balance: balance)
-                    }
-                    .accessibilityHint("Opens Saver links")
-                } else {
+        ForEach(summary.attention) { balance in
+            if balance.status == .unlinked {
+                CardNavigationLink {
+                    SaverLinksView(model: model)
+                } label: {
+                    SaverBalanceRow(balance: balance)
+                }
+                .accessibilityHint("Opens Saver links")
+            } else {
+                SaverBalanceRow(balance: balance)
+            }
+        }
+        if let text = summary.matchingText {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark")
+                        .imageScale(.small)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.green)
+                    Text(text)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                }
+                .font(.subheadline)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(isExpanded ? "Hides their balances" : "Shows their balances")
+            .accessibilityAddTraits(.isButton)
+
+            if isExpanded {
+                ForEach(summary.matching) { balance in
                     SaverBalanceRow(balance: balance)
                 }
             }
-        } header: {
-            HStack {
-                Text("Savers")
-                Text("\(balances.count)")
-                    .foregroundStyle(.secondary)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-        } footer: {
-            Text("Balances now, in Up and in YNAB.")
         }
-        .appCardRows()
     }
 }
 

@@ -199,7 +199,7 @@ struct RowDetailView: View {
                     Button {
                         isChoosingCategory = true
                     } label: {
-                        HStack {
+                        HStack(spacing: 10) {
                             LabeledContent("Category") {
                                 Text(model.draft(for: row).categoryName ?? "Choose a category")
                                     .foregroundStyle(
@@ -309,7 +309,10 @@ struct CategoryPickerView: View {
         }
         .appListSurface()
         .navigationTitle(row.title)
-        .navigationSubtitle("\(Money(cents: row.balanceEffectCents).signedDollars) · \(row.date.entryText())")
+        .navigationSubtitle(
+            Text("\(Money(cents: row.balanceEffectCents).signedDollars) · \(row.date.entryText())")
+                .foregroundStyle(.white)
+        )
         .searchable(
             text: $searchText,
             placement: .navigationBarDrawer(displayMode: .always),

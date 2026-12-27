@@ -936,6 +936,11 @@ private struct ActionRowContainer<Destination: View>: View {
         HStack(alignment: .center, spacing: 12) {
             if row.isSendable {
                 SendSelectionButton(model: model, row: row, suggestion: suggestion)
+            } else if row.kind == .add || row.kind == .share {
+                // No button yet, but the name stays in line with the rows that have one.
+                Color.clear
+                    .frame(width: 32, height: 44)
+                    .accessibilityHidden(true)
             }
             Button(action: open) {
                 ActionRowLabel(row: row, line: line(suggestion: suggestion))

@@ -152,7 +152,7 @@ private struct ReviewTransactionRow: View {
         .accessibilityLabel(
             [row.payee, row.category, row.date.entryText(), note].compactMap { $0 }.joined(separator: ", ")
         )
-        .accessibilityValue(Money(cents: row.cents).dollars)
+        .accessibilityValue(Money(cents: row.cents).signedDollars)
     }
 }
 

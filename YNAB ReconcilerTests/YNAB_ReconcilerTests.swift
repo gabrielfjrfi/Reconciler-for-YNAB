@@ -108,14 +108,14 @@ struct StartDateTests {
         let model = makeModel()
         #expect(model.reconciliation == nil)
         #expect(model.startDateCaption == nil)
-        #expect(model.readyCardDateLine == "from \(formatted(monthStart))")
+        #expect(model.openingDateLine == "From \(formatted(monthStart))")
     }
 
     @Test func cardDateLineFollowsSettingsInEmptyState() {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let model = makeModel()
         model.settings.startDate = otherDate
-        #expect(model.readyCardDateLine == "from \(formatted(otherDate))")
+        #expect(model.openingDateLine == "From \(formatted(otherDate))")
         #expect(model.startDateCaption == nil)
     }
 

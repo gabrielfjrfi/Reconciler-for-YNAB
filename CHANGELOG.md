@@ -6,6 +6,8 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- The app opens with a greeting on a clear screen instead of the "Ready to
+  reconcile" card. Pull down to see where you stand, as before. [026]
 - Settings fits on one screen: start date, Shared account, Accounts, Advanced
   and About. Matching has one "Reset to defaults" button. [025]
 - Simpler entries: name, category, amount and date. Tapping one opens whatever

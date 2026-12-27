@@ -7,6 +7,28 @@ struct ReconcileView: View {
     /// Leaves sample mode; only used when `model.isSampleMode`.
     var exitSampleMode: () -> Void = {}
     @State private var celebrationID: UUID?
+    @State private var listHeight: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// Before the first refresh there is nothing to review and no title to give.
+    private var isOpening: Bool {
+        model.reconciliation == nil
+    }
+
+    private var hasOpeningMessage: Bool {
+        model.showsYNABSignInPrompt || model.statusMessage != nil
+    }
+
+    /// With a message or very large text, the note follows the content instead of covering it.
+    private var dateNoteScrolls: Bool {
+        hasOpeningMessage || dynamicTypeSize.isAccessibilitySize
+    }
+
+    private var openingDateNote: some View {
+        Text(model.openingDateLine)
+            .font(.subheadline)
+            .foregroundStyle(.white.opacity(0.75))
+    }
 
     var body: some View {
         NavigationStack {
@@ -77,26 +99,27 @@ struct ReconcileView: View {
                         SentHistorySection(group: group)
                     }
                     } else {
-                        VStack(spacing: 8) {
-                            VStack(spacing: 2) {
-                                Text("Ready to reconcile")
-                                    .font(.title2)
-                                    .fontWeight(.semibold)
-                                Text(model.readyCardDateLine)
-                            }
+                        Section {
                             // The sign-in prompt below is the one instruction while it shows.
-                            if !model.showsYNABSignInPrompt {
-                                Text(model.needsSetup
-                                    ? "Add credentials in Settings, then pull down to refresh."
-                                    : "Pull down to refresh.")
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                                    .padding(.top, 8)
+                            OpeningView(
+                                hint: model.showsYNABSignInPrompt ? nil : model.openingHint,
+                                showsArrow: !model.needsSetup
+                            )
+                            // Near the middle of the screen, or higher when a message follows it.
+                            .frame(minHeight: listHeight * (hasOpeningMessage ? 0.35 : 0.7))
+                            .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                        }
+                        StatusSection(model: model)
+                        if dateNoteScrolls {
+                            Section {
+                                openingDateNote
+                                    .frame(maxWidth: .infinity)
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
                             }
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical)
-                        StatusSection(model: model)
                     }
                 }
                 if let caption = model.startDateCaption {
@@ -105,27 +128,42 @@ struct ReconcileView: View {
                     }
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                listHeight = height
+            }
+            .safeAreaInset(edge: .bottom) {
+                if isOpening, !dateNoteScrolls {
+                    openingDateNote
+                        .padding(.bottom, 12)
+                }
+            }
             .appListSurface()
             .toolbarBackground(.hidden, for: .tabBar)
-            .navigationTitle(model.resultTitle)
+            .navigationTitle(isOpening ? "" : model.resultTitle)
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Review") {
-                        guard model.canReview else { return }
-                        model.prepareReview()
+                if !isOpening {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Review") {
+                            guard model.canReview else { return }
+                            model.prepareReview()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(AppTheme.standout)
+                        .foregroundStyle(.white)
+                        .disabled(!model.canReview)
+                        .allowsHitTesting(model.canReview)
+                        .opacity(model.canReview ? 1 : 0.32)
+                        .accessibilityHint("Reviews selected transactions before sending")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(AppTheme.standout)
-                    .foregroundStyle(.white)
-                    .disabled(!model.canReview)
-                    .allowsHitTesting(model.canReview)
-                    .opacity(model.canReview ? 1 : 0.32)
-                    .accessibilityHint("Reviews selected transactions before sending")
                 }
             }
             .appPullToRefresh(
                 isRefreshing: model.isRefreshing,
                 lastRefreshDate: model.lastRefreshDate,
+                // The opening screen has no title bar to draw the indicator in.
+                indicatorOffset: isOpening ? 0 : -55,
                 refresh: model.refresh
             )
             .overlay {
@@ -167,7 +205,7 @@ struct ReconcileView: View {
 }
 
 /// Refresh failures and the YNAB sign-in prompt. Shown both with results on screen and
-/// on the "Ready to reconcile" card, so a failed refresh is never silent.
+/// on the opening screen, so a failed refresh is never silent.
 private struct StatusSection: View {
     let model: ReconcileViewModel
 
@@ -527,6 +565,7 @@ private struct PullToRefreshModifier: ViewModifier {
 
     let isRefreshing: Bool
     let lastRefreshDate: Date?
+    let indicatorOffset: CGFloat
     let refresh: () async -> Void
 
     func body(content: Content) -> some View {
@@ -565,7 +604,7 @@ private struct PullToRefreshModifier: ViewModifier {
                         ),
                         lastRefreshDate: lastRefreshDate
                     )
-                    .offset(y: -55)
+                    .offset(y: indicatorOffset)
                     .allowsHitTesting(false)
                 }
             }
@@ -582,12 +621,14 @@ private extension View {
     func appPullToRefresh(
         isRefreshing: Bool,
         lastRefreshDate: Date?,
+        indicatorOffset: CGFloat,
         refresh: @escaping () async -> Void
     ) -> some View {
         modifier(
             PullToRefreshModifier(
                 isRefreshing: isRefreshing,
                 lastRefreshDate: lastRefreshDate,
+                indicatorOffset: indicatorOffset,
                 refresh: refresh
             )
         )

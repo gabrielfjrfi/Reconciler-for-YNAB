@@ -772,9 +772,16 @@ final class ReconcileViewModel {
         return "Reconciled from \(reconciledStartDate.formatted(Self.startDateFormat))"
     }
 
-    /// The second line of the "Ready to reconcile" card.
-    var readyCardDateLine: String {
-        "from \(settings.startDate.formatted(Self.startDateFormat))"
+    /// What the opening screen asks for.
+    var openingHint: String {
+        needsSetup
+            ? "Add credentials in Settings, then pull down to refresh."
+            : "Pull down to see where you stand"
+    }
+
+    /// The small note at the bottom of the opening screen.
+    var openingDateLine: String {
+        "From \(settings.startDate.formatted(Self.startDateFormat))"
     }
 
     private static let startDateFormat = Date.FormatStyle.dateTime.day().month(.abbreviated).year()

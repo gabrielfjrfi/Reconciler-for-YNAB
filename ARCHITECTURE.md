@@ -57,7 +57,8 @@ TransactionKit/ (Swift package)
 
 YNAB Reconciler/ (app, SwiftUI)
   ReconcileViewModel  state, refresh, send; launch arguments for fake data
-  ReconcileView       the action groups and the "Ready" card
+  ReconcileView       the action groups
+  OpeningView         the greeting shown before the first refresh
   RowDetailView, SplitPickerView   one row; the ranked shortlist
   SaverLinks, SaverLinksView       which YNAB account holds each Up Saver
   SaverBalances       each Saver's balance in Up beside its YNAB account

@@ -8,6 +8,7 @@ struct ReconcileView: View {
     var exitSampleMode: () -> Void = {}
     @State private var celebrationID: UUID?
     @State private var listHeight: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Before the first refresh there is nothing to review and no title to give.
     private var isOpening: Bool {
@@ -16,6 +17,17 @@ struct ReconcileView: View {
 
     private var hasOpeningMessage: Bool {
         model.showsYNABSignInPrompt || model.statusMessage != nil
+    }
+
+    /// With a message or very large text, the note follows the content instead of covering it.
+    private var dateNoteScrolls: Bool {
+        hasOpeningMessage || dynamicTypeSize.isAccessibilitySize
+    }
+
+    private var openingDateNote: some View {
+        Text(model.openingDateLine)
+            .font(.subheadline)
+            .foregroundStyle(.white.opacity(0.75))
     }
 
     var body: some View {
@@ -100,6 +112,14 @@ struct ReconcileView: View {
                             .listRowSeparator(.hidden)
                         }
                         StatusSection(model: model)
+                        if dateNoteScrolls {
+                            Section {
+                                openingDateNote
+                                    .frame(maxWidth: .infinity)
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
+                            }
+                        }
                     }
                 }
                 if let caption = model.startDateCaption {
@@ -114,10 +134,8 @@ struct ReconcileView: View {
                 listHeight = height
             }
             .safeAreaInset(edge: .bottom) {
-                if isOpening {
-                    Text(model.openingDateLine)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.75))
+                if isOpening, !dateNoteScrolls {
+                    openingDateNote
                         .padding(.bottom, 12)
                 }
             }
@@ -144,6 +162,8 @@ struct ReconcileView: View {
             .appPullToRefresh(
                 isRefreshing: model.isRefreshing,
                 lastRefreshDate: model.lastRefreshDate,
+                // The opening screen has no title bar to draw the indicator in.
+                indicatorOffset: isOpening ? 0 : -55,
                 refresh: model.refresh
             )
             .overlay {
@@ -545,6 +565,7 @@ private struct PullToRefreshModifier: ViewModifier {
 
     let isRefreshing: Bool
     let lastRefreshDate: Date?
+    let indicatorOffset: CGFloat
     let refresh: () async -> Void
 
     func body(content: Content) -> some View {
@@ -583,7 +604,7 @@ private struct PullToRefreshModifier: ViewModifier {
                         ),
                         lastRefreshDate: lastRefreshDate
                     )
-                    .offset(y: -55)
+                    .offset(y: indicatorOffset)
                     .allowsHitTesting(false)
                 }
             }
@@ -600,12 +621,14 @@ private extension View {
     func appPullToRefresh(
         isRefreshing: Bool,
         lastRefreshDate: Date?,
+        indicatorOffset: CGFloat,
         refresh: @escaping () async -> Void
     ) -> some View {
         modifier(
             PullToRefreshModifier(
                 isRefreshing: isRefreshing,
                 lastRefreshDate: lastRefreshDate,
+                indicatorOffset: indicatorOffset,
                 refresh: refresh
             )
         )

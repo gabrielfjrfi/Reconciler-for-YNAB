@@ -20,6 +20,9 @@ The app target, its tests and the docs. Nothing under `TransactionKit/`.
    arrow stays still with Reduce Motion on.
 2. `ReconcileView.swift`: before the first refresh, no card, no title and no
    Review button. "From 28 Dec 2026" is a small note above the tabs.
+   With a message on the screen, or at accessibility text sizes, the note comes
+   after the content instead, so it never covers it. The pull indicator shows
+   below the Dynamic Island.
 3. `ReconcileViewModel.swift`: `openingHint`, and `readyCardDateLine` becomes
    `openingDateLine`.
 

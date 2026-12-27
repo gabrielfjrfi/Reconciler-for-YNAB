@@ -72,8 +72,8 @@ but the balances differ; "You're squared!" when the difference is $0.00 and
 nothing is left. "All sent" covers the moment after a send, when only the
 balances are out of date. Before a refresh it stays "Reconcile", as does the tab.
 
-"No gap between UP and YNAB." stays, but it and the confetti now also need the
-shown difference to be $0.00.
+"No gap between UP and YNAB." and the confetti stay exactly as they are: same
+place, same times.
 
 ## Must not change
 The engine, its fixtures, the payload, the check before sending, the pushed log,

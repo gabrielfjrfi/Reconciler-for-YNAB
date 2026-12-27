@@ -288,7 +288,8 @@ struct ResultTitleTests {
     @Test func nothingToSortButBalancesDiffer() {
         let above = emptyModel(balances: AccountBalances(upCents: 10_000, ynabCents: 7_500))
         #expect(above.resultTitle == "$25.00 apart")
-        #expect(!above.hasNoDiscrepancies)
+        // "No gap between UP and YNAB." and the confetti keep their own, older rule.
+        #expect(above.hasNoDiscrepancies)
         let below = emptyModel(balances: AccountBalances(upCents: 7_500, ynabCents: 10_000))
         #expect(below.resultTitle == "$25.00 apart")
     }

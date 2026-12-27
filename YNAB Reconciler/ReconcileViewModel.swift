@@ -715,7 +715,6 @@ final class ReconcileViewModel {
     var hasNoDiscrepancies: Bool {
         guard let reconciliation,
               reconciliation.totals.gapCents == 0,
-              shownDifferenceCents == 0,
               balanceWarning == nil else { return false }
         return rowsToSortCount == 0
     }
@@ -735,7 +734,7 @@ final class ReconcileViewModel {
         let toSort = rowsToSortCount
         if toSort > 0 { return "\(toSort) to sort" }
         guard balanceWarning == nil else { return "Reconcile" }
-        if hasNoDiscrepancies { return "You're squared!" }
+        if hasNoDiscrepancies, difference == 0 { return "You're squared!" }
         // The balances are from before the send, so what was just sent still shows as a difference.
         let sent = actionGroups.first { $0.id == .sent }?.subtotalCents ?? 0
         if sent != 0, difference == sent { return "All sent" }

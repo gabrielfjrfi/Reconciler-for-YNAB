@@ -47,30 +47,30 @@ struct OpeningView: View {
     }
 }
 
-/// A small arrow that moves softly down and back. It stays still with Reduce Motion on.
+/// A small arrow that moves softly up and down inside its circle, which stays in line with the
+/// text. It stays still with Reduce Motion on.
 private struct PullArrow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var size = 36
 
     var body: some View {
-        if reduceMotion {
-            arrow
-        } else {
-            arrow.phaseAnimator([0.0, 5.0]) { content, distance in
-                content.offset(y: distance)
-            } animation: { _ in
-                .easeInOut(duration: 1.3)
-            }
+        // Drawn from the clock, not with a SwiftUI animation: a repeating animation also picked up
+        // the row's own moves and left the arrow behind.
+        TimelineView(.animation(paused: reduceMotion)) { context in
+            Image(systemName: "arrow.down")
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(.white)
+                .offset(y: reduceMotion ? 0 : distance(at: context.date))
         }
+        .frame(width: size, height: size)
+        .background(.white.opacity(0.13), in: Circle())
+        .accessibilityHidden(true)
     }
 
-    private var arrow: some View {
-        Image(systemName: "arrow.down")
-            .font(.system(size: size * 0.42, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(.white.opacity(0.13), in: Circle())
-            .accessibilityHidden(true)
+    /// One soft movement every 2.6 seconds, the same distance above and below the middle.
+    private func distance(at date: Date) -> CGFloat {
+        let turn = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6
+        return size * 0.09 * sin(turn * 2 * .pi)
     }
 }
 

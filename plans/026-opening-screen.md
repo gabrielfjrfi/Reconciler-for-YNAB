@@ -15,8 +15,9 @@ The app target, its tests and the docs. Nothing under `TransactionKit/`.
 
 1. `OpeningView.swift` (new): "Good morning" (5:00 to 11:59), "Good afternoon"
    (12:00 to 16:59) or "Good evening", large and on the left. Under it, a small
-   arrow that moves softly beside "Pull down to see where you stand". The arrow
-   stays still with Reduce Motion on.
+   arrow in a circle beside "Pull down to see where you stand". The arrow moves
+   softly inside the circle; the circle always stays in line with the text. The
+   arrow stays still with Reduce Motion on.
 2. `ReconcileView.swift`: before the first refresh, no card, no title and no
    Review button. "From 28 Dec 2026" is a small note above the tabs.
 3. `ReconcileViewModel.swift`: `openingHint`, and `readyCardDateLine` becomes

@@ -45,6 +45,24 @@ struct ReconcileSettings: Equatable {
         )
     }
 
+    /// The settings on the Advanced screen that decide how entries are matched.
+    private static let matching: [WritableKeyPath<ReconcileSettings, Int>] = [
+        \.tolerance, \.reimbursementWindow, \.settleWindow,
+        \.amendToleranceCents, \.amendDays, \.scoreFloor, \.shortlistSize
+    ]
+
+    var usesDefaultMatching: Bool {
+        let defaults = Self.defaults()
+        return Self.matching.allSatisfy { self[keyPath: $0] == defaults[keyPath: $0] }
+    }
+
+    mutating func resetMatching() {
+        let defaults = Self.defaults()
+        for setting in Self.matching {
+            self[keyPath: setting] = defaults[keyPath: setting]
+        }
+    }
+
     var partners: [String] {
         partnerHandles
             .split(separator: ",")
@@ -1082,6 +1100,21 @@ final class ReconcileViewModel {
         }
     }
 
+    /// The line under "Accounts" in Settings: what is compared, or what YNAB needs.
+    var accountsSummary: (text: String, needsAttention: Bool) {
+        switch ynabSignInState {
+        case .expired:
+            ("Your YNAB session has expired", true)
+        case .signedOut:
+            ("Sign in with YNAB", true)
+        case .signedIn:
+            (
+                "\(selectionDisplayName(for: .upAccount)) · \(selectionDisplayName(for: .ynabAccount))",
+                false
+            )
+        }
+    }
+
     private func setName(_ name: String?, key: String) {
         switch key {
         case DefaultsKey.ynabPlanName: ynabPlanName = name
@@ -1516,7 +1549,7 @@ final class ReconcileViewModel {
             return
         }
         guard !pushedLogNeedsReset else {
-            statusMessage = "Clear the unreadable pushed log in Settings before sending."
+            statusMessage = "Clear the unreadable pushed log in Settings, under Advanced, before sending."
             return
         }
         guard !settings.ynabPlanID.isEmpty, !settings.ynabAccountID.isEmpty else {

@@ -1,21 +1,12 @@
 import Observation
 import SwiftUI
 
+/// What the person may change often. Accounts and Advanced hold the rest.
 struct SettingsView: View {
-    private enum FocusedField: Hashable {
-        case upToken
-        case ynabToken
-        case ynabPlanID
-        case ynabAccountID
-        case upAccountID
-        case partnerHandles
-    }
-
     @Bindable var model: ReconcileViewModel
     let didSave: () -> Void
     let runSetup: () -> Void
-    @State private var showsClearLogWarning = false
-    @FocusState private var focusedField: FocusedField?
+    @FocusState private var isEditingPartners: Bool
 
     init(
         model: ReconcileViewModel,
@@ -27,280 +18,30 @@ struct SettingsView: View {
         self.runSetup = runSetup
     }
 
-    private func pickerRow(_ title: String, kind: AccountPickerKind) -> some View {
-        NavigationLink {
-            AccountPickerScreen(model: model, kind: kind, title: title)
-        } label: {
-            LabeledContent(title, value: model.selectionDisplayName(for: kind))
-        }
-    }
-
-    private var saverLinksRow: some View {
-        let unlinkedCount = model.saverDirectory.unlinkedSavers.count
-        return NavigationLink {
-            SaverLinksView(model: model)
-        } label: {
-            LabeledContent("Saver links") {
-                Text(unlinkedCount == 0 ? "All linked" : "\(unlinkedCount) to link")
-                    .foregroundStyle(unlinkedCount == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var ynabSignInRow: some View {
-        switch model.ynabSignInState {
-        case .signedOut, .expired:
-            VStack(alignment: .leading, spacing: 6) {
-                Button("Sign in with YNAB") {
-                    Task { await model.signInToYNAB() }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(AppTheme.standout)
-                .foregroundStyle(.white)
-                if model.ynabSignInState == .expired {
-                    Text("Your YNAB session has expired.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        case let .signedIn(expiresAt):
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Signed in to YNAB")
-                    // A session with a refresh token renews itself, so its expiry doesn't matter.
-                    if let expiresAt, !model.hasYNABRefreshToken {
-                        Text("Expires at \(expiresAt.formatted(date: .omitted, time: .shortened))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                Button("Sign out") {
-                    model.signOutOfYNAB()
-                }
-            }
-        }
-    }
-
     var body: some View {
         NavigationStack {
             Form {
                 Group {
-                    // Sample mode has no credentials to show.
+                    // Sample mode's start date is fixed to its data (plan 008).
                     if !model.isSampleMode {
-                        Section("Credentials") {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Up API token")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                SecureField("Enter your free Up API token", text: $model.upToken)
-                                    .textContentType(.password)
-                                    .focused($focusedField, equals: .upToken)
-                                    .accessibilityLabel("Up API token")
-                                    .accessibilityHint("Stored only in the device Keychain")
-                            }
-                            ynabSignInRow
-                            #if DEBUG
-                            DisclosureGroup("Developer") {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("YNAB API token")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    SecureField("Enter YNAB API token", text: $model.ynabToken)
-                                        .textContentType(.password)
-                                        .focused($focusedField, equals: .ynabToken)
-                                        .accessibilityLabel("YNAB API token")
-                                        .accessibilityHint("Stored only in the device Keychain")
-                                }
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("YNAB plan ID")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    TextField("Enter YNAB plan ID", text: $model.settings.ynabPlanID)
-                                        .focused($focusedField, equals: .ynabPlanID)
-                                        .accessibilityLabel("YNAB plan ID")
-                                }
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("YNAB account ID")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    TextField("Enter YNAB account ID", text: $model.settings.ynabAccountID)
-                                        .focused($focusedField, equals: .ynabAccountID)
-                                        .accessibilityLabel("YNAB account ID")
-                                }
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("Up account ID (optional)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    TextField("Enter Up account ID", text: $model.settings.upAccountID)
-                                        .focused($focusedField, equals: .upAccountID)
-                                        .accessibilityLabel("Up account ID, optional")
-                                }
-                            }
-                            #endif
-                        }
+                        startDateSection
                     }
-
-                // Sample mode's start date is fixed to its data (plan 008), so it has no section here.
-                if !model.isSampleMode {
+                    sharedAccountSection
                     Section {
-                        pickerRow("YNAB plan", kind: .ynabPlan)
-                        pickerRow("YNAB account", kind: .ynabAccount)
-                        pickerRow("Up account", kind: .upAccount)
-                        if !model.saverDirectory.savers.isEmpty {
-                            saverLinksRow
-                        }
-                        DatePicker(
-                            "Start date",
-                            selection: $model.settings.startDate,
-                            displayedComponents: .date
-                        )
-                        .accessibilityLabel("Start date")
-                        if model.isStartDateCustom {
-                            Button("Use 1st of this month") {
-                                model.useAutomaticStartDate()
+                        // Sample mode has no credentials or accounts to show.
+                        if !model.isSampleMode {
+                            NavigationLink {
+                                AccountSettingsView(model: model, didSave: didSave, runSetup: runSetup)
+                            } label: {
+                                accountsLabel
                             }
                         }
-                        Button("Run setup again", action: runSetup)
-                    } header: {
-                        Text("Accounts")
-                    } footer: {
-                        Text("Plan and account IDs are not secret and are stored in app settings.")
-                    }
-                }
-
-                Section {
-                    Toggle("Shared account", isOn: $model.settings.sharedAccount)
-                    if !model.settings.sharedAccount {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Partner handles")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            TextField("Enter Up display names", text: $model.settings.partnerHandles, axis: .vertical)
-                                .focused($focusedField, equals: .partnerHandles)
-                                .accessibilityLabel("Partner handles")
-                                .accessibilityHint("Separate multiple handles with commas")
-                        }
-                        if model.settings.partners.isEmpty {
-                            Text("Without partner handles, every inflow can be treated as a repayment.")
-                                .foregroundStyle(.orange)
+                        NavigationLink("Advanced") {
+                            AdvancedSettingsView(model: model, didSave: didSave)
                         }
                     }
-                } header: {
-                    Text("Shared costs")
-                } footer: {
-                    if model.settings.sharedAccount {
-                        Text("Amounts are entered in full. Turn this off for an account where a partner pays you back their half, and the partner handles come back here.")
-                    } else {
-                        Text("Separate multiple Up display names with commas. For a joint Up account, turn on Shared account instead.")
-                    }
-                }
-
-                Section {
-                    Stepper(
-                        "Date tolerance: \(model.settings.tolerance) days",
-                        value: $model.settings.tolerance,
-                        in: 0...30
-                    )
-                    Stepper(
-                        model.settings.sharedAccount
-                            ? "Refund window: \(model.settings.reimbursementWindow) days"
-                            : "Reimbursement window: \(model.settings.reimbursementWindow) days",
-                        value: $model.settings.reimbursementWindow,
-                        in: 1...60
-                    )
-                    if !model.settings.sharedAccount {
-                        Stepper(
-                            "Settlement window: \(model.settings.settleWindow) days",
-                            value: $model.settings.settleWindow,
-                            in: 1...90
-                        )
-                    }
-                } header: {
-                    Text("Matching")
-                } footer: {
-                    if model.settings.sharedAccount {
-                        Text("Defaults: 7-day tolerance and 14-day refund window.")
-                    } else {
-                        Text("Defaults: 7-day tolerance, 14-day reimbursement window, and 30-day settlement window.")
-                    }
-                }
-
-                Section {
-                    Stepper(
-                        "Tolerance: \(model.settings.amendToleranceCents) cents",
-                        value: $model.settings.amendToleranceCents,
-                        in: 1...1_000
-                    )
-                    Stepper(
-                        "Date window: \(model.settings.amendDays) days",
-                        value: $model.settings.amendDays,
-                        in: 1...30
-                    )
-                } header: {
-                    Text("Amount corrections")
-                } footer: {
-                    Text("Defaults: 100 cents over 3 days.")
-                }
-
-                if !model.settings.sharedAccount {
+                    SettingsStatusSection(message: model.statusMessage)
                     Section {
-                        Stepper(
-                            "Score floor: \(model.settings.scoreFloor)",
-                            value: $model.settings.scoreFloor,
-                            in: 0...100
-                        )
-                        Stepper(
-                            "Shortlist size: \(model.settings.shortlistSize)",
-                            value: $model.settings.shortlistSize,
-                            in: 1...20
-                        )
-                    } header: {
-                        Text("Split ranking")
-                    } footer: {
-                        Text("Defaults: minimum score 25 and up to 5 candidates.")
-                    }
-                }
-
-                Section {
-                    Picker("YNAB cleared status", selection: $model.settings.heldStatus) {
-                        Text("Cleared").tag("cleared")
-                        Text("Uncleared").tag("uncleared")
-                    }
-                } header: {
-                    Text("Pending transactions")
-                } footer: {
-                    Text("The specification default is cleared.")
-                }
-
-                Section {
-                    Toggle("Dry run", isOn: $model.settings.dryRun)
-                        .accessibilityHint("Builds and reports the exact payload without sending it")
-                        .disabled(model.isSampleMode)
-                    LabeledContent("Logged Up transactions", value: "\(model.pushedLog.count)")
-                    Button("Clear pushed log", role: .destructive) {
-                        showsClearLogWarning = true
-                    }
-                    .disabled(model.pushedLog.isEmpty && !model.pushedLogNeedsReset)
-                } header: {
-                    Text("Sending")
-                } footer: {
-                    if model.isSampleMode {
-                        Text("Sample data never sends anything.")
-                    } else {
-                        Text("Clearing the log unlocks sent rows. Sending them again will create duplicates in YNAB.")
-                    }
-                }
-
-                    if let message = model.statusMessage {
-                        Section {
-                            Label(message, systemImage: "info.circle")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Section("About") {
                         NavigationLink("About Reconciler") {
                             AboutView()
                         }
@@ -312,34 +53,98 @@ struct SettingsView: View {
             .toolbarBackground(.hidden, for: .tabBar)
             .navigationTitle("Settings")
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        focusedField = nil
-                        if model.saveSettings() {
-                            didSave()
-                        }
+                SettingsSaveButton {
+                    isEditingPartners = false
+                    if model.saveSettings() {
+                        didSave()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(AppTheme.standout)
-                    .foregroundStyle(.white)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("Done") {
-                        focusedField = nil
+                        isEditingPartners = false
                     }
                 }
             }
-            .confirmationDialog(
-                "Clear pushed log?",
-                isPresented: $showsClearLogWarning,
-                titleVisibility: .visible
-            ) {
-                Button("Clear log", role: .destructive) {
-                    model.clearPushedLog()
+        }
+    }
+
+    private var startDateSection: some View {
+        Section {
+            DatePicker(
+                "Start date",
+                selection: $model.settings.startDate,
+                displayedComponents: .date
+            )
+            .accessibilityLabel("Start date")
+            if model.isStartDateCustom {
+                Button("Use 1st of this month") {
+                    model.useAutomaticStartDate()
                 }
-            } message: {
-                Text("Previously sent rows will unlock. Re-sending them will duplicate transactions in YNAB.")
+            }
+        }
+    }
+
+    private var sharedAccountSection: some View {
+        Section {
+            Toggle("Shared account", isOn: $model.settings.sharedAccount)
+            if !model.settings.sharedAccount {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Partner handles")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("Enter Up display names", text: $model.settings.partnerHandles, axis: .vertical)
+                        .focused($isEditingPartners)
+                        .accessibilityLabel("Partner handles")
+                        .accessibilityHint("Separate multiple handles with commas")
+                }
+            }
+        } footer: {
+            if model.settings.sharedAccount {
+                Text("Amounts are entered in full.")
+            } else if model.settings.partners.isEmpty {
+                Text("Without partner handles, every inflow can be treated as a repayment.")
+                    .foregroundStyle(.orange)
+            } else {
+                Text("Separate multiple Up display names with commas.")
+            }
+        }
+    }
+
+    private var accountsLabel: some View {
+        let summary = model.accountsSummary
+        return VStack(alignment: .leading, spacing: 2) {
+            Text("Accounts")
+            Text(summary.text)
+                .font(.subheadline)
+                .foregroundStyle(summary.needsAttention ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+        }
+    }
+}
+
+/// The Save button at the top of each Settings screen.
+struct SettingsSaveButton: ToolbarContent {
+    let action: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Save", action: action)
+                .buttonStyle(.borderedProminent)
+                .tint(AppTheme.standout)
+                .foregroundStyle(.white)
+        }
+    }
+}
+
+/// The result of the last action, on whichever Settings screen it happened.
+struct SettingsStatusSection: View {
+    let message: String?
+
+    var body: some View {
+        if let message {
+            Section {
+                Label(message, systemImage: "info.circle")
+                    .foregroundStyle(.secondary)
             }
         }
     }

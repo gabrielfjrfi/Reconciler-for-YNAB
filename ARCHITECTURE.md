@@ -63,7 +63,8 @@ YNAB Reconciler/ (app, SwiftUI)
   SaverBalances       each Saver's balance in Up beside its YNAB account
   ReviewSheet         confirm before sending (Face ID / passcode)
   SetupView           guided setup: Up token, YNAB sign-in, plan and accounts
-  SettingsView, AboutView
+  SettingsView        start date and Shared account; opens the next three
+  AccountSettingsView, AdvancedSettingsView, AboutView
   YNABAuthenticator, YNABTokenRelay, OAuthConfig
                       YNAB sign-in (authorization code + PKCE) through the
                       relay in relay/, which holds the client secret

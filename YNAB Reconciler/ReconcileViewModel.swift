@@ -464,7 +464,6 @@ final class ReconcileViewModel {
     /// True while YNAB is read again, just before sending.
     private(set) var isCheckingYNAB = false
     var sendResultMessage: String?
-    var lastRefreshHadNoDiscrepancies = false
     /// The start date used by the last successful refresh; the caption describes those results.
     private(set) var reconciledStartDate: Date?
     /// The start date of the results on screen. Kept when a later refresh fails.
@@ -712,9 +711,12 @@ final class ReconcileViewModel {
         selectedSendCount > 0 && balanceWarning == nil
     }
 
+    /// Nothing left to sort and the balances agree: the title, the line under the balances and the
+    /// confetti all follow this one rule.
     var hasNoDiscrepancies: Bool {
         guard let reconciliation,
               reconciliation.totals.gapCents == 0,
+              shownDifferenceCents == 0,
               balanceWarning == nil else { return false }
         return rowsToSortCount == 0
     }
@@ -734,7 +736,7 @@ final class ReconcileViewModel {
         let toSort = rowsToSortCount
         if toSort > 0 { return "\(toSort) to sort" }
         guard balanceWarning == nil else { return "Reconcile" }
-        if hasNoDiscrepancies, difference == 0 { return "You're squared!" }
+        if hasNoDiscrepancies { return "Reconciled" }
         // The balances are from before the send, so what was just sent still shows as a difference.
         let sent = actionGroups.first { $0.id == .sent }?.subtotalCents ?? 0
         if sent != 0, difference == sent { return "All sent" }
@@ -1262,7 +1264,6 @@ final class ReconcileViewModel {
                 accountBalances = output.accountBalances
                 learnCategories(from: output.history)
                 installReconciliation(output.reconciliation)
-                lastRefreshHadNoDiscrepancies = hasNoDiscrepancies
                 lastRefreshDate = Date()
                 reconciledStartDate = startDate
                 resultsStartDate = startDate

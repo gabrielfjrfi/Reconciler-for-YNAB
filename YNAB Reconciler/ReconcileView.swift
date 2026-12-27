@@ -58,7 +58,7 @@ struct ReconcileView: View {
                         }
                         .listRowBackground(AppTheme.featureCard.opacity(0.98))
                     }
-                    if model.lastRefreshHadNoDiscrepancies {
+                    if model.hasNoDiscrepancies {
                         Text("No gap between UP and YNAB.")
                             .font(.body)
                             .foregroundStyle(.white)

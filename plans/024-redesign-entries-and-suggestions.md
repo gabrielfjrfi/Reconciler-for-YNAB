@@ -68,12 +68,12 @@ worded today, followed by "✓ 6 other Savers match". `SaverSummary` in
 ### 7. The title says where you stand (added 2026-12-27)
 Reconcile's large title comes from `ReconcileViewModel.resultTitle`:
 "4 to sort" while there are rows to handle; "$25.00 apart" when there are none
-but the balances differ; "You're squared!" when the difference is $0.00 and
+but the balances differ; "Reconciled" when the difference is $0.00 and
 nothing is left. "All sent" covers the moment after a send, when only the
 balances are out of date. Before a refresh it stays "Reconcile", as does the tab.
 
-"No gap between UP and YNAB." and the confetti stay exactly as they are: same
-place, same times.
+"No gap between UP and YNAB." keeps its place below the balances, but it and the
+confetti appear only together with the title "Reconciled".
 
 ## Must not change
 The engine, its fixtures, the payload, the check before sending, the pushed log,

@@ -19,9 +19,6 @@ moves them into the table.
   difference includes the Savers' total. The option's name should say that it
   adds them up, and point people whose Savers have their own YNAB accounts to
   the single-account option.
-- Fix to be decided: "No gap between UP and YNAB" appears whenever there is
-  nothing to sort since the start date, even if the difference isn't $0.00. It
-  should appear only when the difference is zero too.
 - Row details screen goes stale after "Use recommended match".
 - "Paired with repayment" row text is cut off.
 - Engine (pass 4r): a full repayment that also got a pass-4 shortlist stays

@@ -288,20 +288,20 @@ struct ResultTitleTests {
     @Test func nothingToSortButBalancesDiffer() {
         let above = emptyModel(balances: AccountBalances(upCents: 10_000, ynabCents: 7_500))
         #expect(above.resultTitle == "$25.00 apart")
-        // "No gap between UP and YNAB." and the confetti keep their own, older rule.
-        #expect(above.hasNoDiscrepancies)
+        // So neither "No gap between UP and YNAB." nor the confetti appears.
+        #expect(!above.hasNoDiscrepancies)
         let below = emptyModel(balances: AccountBalances(upCents: 7_500, ynabCents: 10_000))
         #expect(below.resultTitle == "$25.00 apart")
     }
 
-    @Test func squaredNeedsNoRowsAndNoDifference() {
+    @Test func reconciledNeedsNoRowsAndNoDifference() {
         let model = emptyModel(balances: AccountBalances(upCents: 7_500, ynabCents: 7_500))
-        #expect(model.resultTitle == "You're squared!")
+        #expect(model.resultTitle == "Reconciled")
         #expect(model.hasNoDiscrepancies)
-        #expect(emptyModel(balances: nil).resultTitle == "You're squared!")
+        #expect(emptyModel(balances: nil).resultTitle == "Reconciled")
     }
 
-    @Test func aBlockedReconciliationIsNeverSquared() {
+    @Test func aBlockedReconciliationIsNeverReconciled() {
         let model = emptyModel(balances: AccountBalances(upCents: 0, ynabCents: 0))
         model.balanceWarning = "Blocked"
         #expect(model.resultTitle == "Reconcile")

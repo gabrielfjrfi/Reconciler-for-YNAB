@@ -14,7 +14,7 @@ release, the section is renamed to the version and becomes the App Store
 - Savers take one line while they all match. Only one that differs gets its
   own row, under the balances. [024]
 - The title of Reconcile says where you stand: "4 to sort", "$25.00 apart" or
-  "You're squared!". [024]
+  "Reconciled". "No gap between UP and YNAB" appears only with "Reconciled". [024]
 - Friendlier labels, such as "These amounts don't match" and "In YNAB, but not
   in Up", and dates written as "Today" or "4 Jan". [024]
 - Shared account: for a joint Up account, amounts are always entered in full

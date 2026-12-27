@@ -49,7 +49,8 @@ struct ReconcileView: View {
                     Section {
                         BalanceSummaryView(
                             totals: reconciliation.totals,
-                            accountBalances: model.accountBalances
+                            accountBalances: model.accountBalances,
+                            isJointUpAccount: model.isJointUpAccount
                         )
                         SaverBalanceRows(summary: SaverSummary(model.saverBalances), model: model)
                     }
@@ -81,7 +82,7 @@ struct ReconcileView: View {
                         .listRowBackground(AppTheme.featureCard.opacity(0.98))
                     }
                     if model.hasNoDiscrepancies {
-                        Text("No gap between UP and YNAB.")
+                        Text(model.isJointUpAccount ? "No gap between 2Up and YNAB." : "No gap between UP and YNAB.")
                             .font(.body)
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity, alignment: .center)
@@ -748,6 +749,7 @@ private struct SendSelectionSummaryView: View {
 private struct BalanceSummaryView: View {
     let totals: ReconciliationTotals
     let accountBalances: AccountBalances?
+    let isJointUpAccount: Bool
 
     private var upCents: Int {
         accountBalances?.upCents ?? totals.upTotalCents
@@ -764,14 +766,14 @@ private struct BalanceSummaryView: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top) {
-                BalanceValueView(title: "Up", cents: upCents)
+                BalanceValueView(title: isJointUpAccount ? "2Up" : "Up", cents: upCents)
                 Spacer()
                 BalanceValueView(title: "YNAB", cents: ynabCents)
                 Spacer()
                 BalanceValueView(title: "Difference", cents: differenceCents, emphasized: true)
             }
             VStack(alignment: .leading) {
-                BalanceValueView(title: "Up", cents: upCents)
+                BalanceValueView(title: isJointUpAccount ? "2Up" : "Up", cents: upCents)
                 BalanceValueView(title: "YNAB", cents: ynabCents)
                 BalanceValueView(title: "Difference", cents: differenceCents, emphasized: true)
             }

@@ -114,6 +114,28 @@ struct SharedAccountTests {
         #expect(model.sharedAccountQuestion == .turnOff(accountName: "Spending"))
     }
 
+    @Test func onlyAJointAccountIsCalled2Up() {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let accounts = [
+            account("joint", "Everyday", type: "TRANSACTIONAL"),
+            account("mine", "2Up lookalike", type: "TRANSACTIONAL", ownership: "INDIVIDUAL"),
+            account("unknown", "Other", type: "TRANSACTIONAL", ownership: nil)
+        ]
+        let model = makeModel()
+        #expect(!model.isJointUpAccount)
+
+        // Up's own answer decides, whatever the Shared account setting says.
+        for sharedAccount in [false, true] {
+            model.settings.sharedAccount = sharedAccount
+            install(accounts, selected: "joint", in: model)
+            #expect(model.isJointUpAccount)
+            for id in ["mine", "unknown", "missing", ""] {
+                install(accounts, selected: id, in: model)
+                #expect(!model.isJointUpAccount)
+            }
+        }
+    }
+
     @Test func anAnswerIsRememberedPerAccount() {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let accounts = [

@@ -276,6 +276,17 @@ struct NetworkingTests {
         #expect(names == ["alpha", "Zulu"])
     }
 
+    @Test("A hidden group still offers its visible categories, and is dropped when it has none")
+    func hiddenGroupWithVisibleCategories() async throws {
+        let body = Data(#"{"data":{"category_groups":[{"id":"reused","name":"Reused","internal":false,"hidden":true,"deleted":false,"categories":[{"id":"starter","name":"Starter","internal":false,"hidden":true,"deleted":false},{"id":"added","name":"Added","internal":false,"hidden":false,"deleted":false}]},{"id":"unused","name":"Unused","internal":false,"hidden":true,"deleted":false,"categories":[{"id":"old","name":"Old","internal":false,"hidden":true,"deleted":false}]},{"id":"gone","name":"Gone","internal":false,"hidden":false,"deleted":true,"categories":[{"id":"left","name":"Left","internal":false,"hidden":false,"deleted":false}]}]}}"#.utf8)
+        FakeURLProtocol.configure { _, _ in .init(status: 200, data: body) }
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+
+        let list = try await client.fetchCategories(planID: "plan")
+
+        #expect(list.groups == [.init(id: "reused", name: "Reused", categories: [.init(id: "added", name: "Added")])])
+    }
+
     @Test("Ready to Assign is found in YNAB's internal group and kept apart", arguments: [false, true])
     func readyToAssign(deleted: Bool) async throws {
         let body = Data(#"{"data":{"category_groups":[{"id":"internal","name":"Internal Master Category","internal":true,"hidden":false,"deleted":false,"categories":[{"id":"rta","name":"Inflow: Ready to Assign","internal":true,"hidden":false,"deleted":\#(deleted)},{"id":"other","name":"Uncategorized","internal":true,"hidden":false,"deleted":false}]},{"id":"keep","name":"Keep","internal":false,"hidden":false,"deleted":false,"categories":[{"id":"visible","name":"Visible","internal":false,"hidden":false,"deleted":false}]}]}}"#.utf8)

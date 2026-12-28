@@ -138,7 +138,9 @@ public struct YNABClient: YNABClientProtocol, Sendable {
         let data = try await fetchWithPlanFallback(planID: planID, suffix: "categories")
         let response: CategoryResponse = try decode(data)
         let groups = response.data.categoryGroups.compactMap { group -> YNABCategoryGroup? in
-            guard !group.internalFlag, !group.hidden, !group.deleted else { return nil }
+            // Not `group.hidden`: a hidden group can still hold categories that are in use.
+            // Each category's own flag decides, and a group with none left is dropped below.
+            guard !group.internalFlag, !group.deleted else { return nil }
             let categories: [YNABCategory] = group.categories.compactMap { category in
                 guard !category.internalFlag, !category.hidden, !category.deleted else { return nil }
                 return YNABCategory(id: category.id, name: category.name)

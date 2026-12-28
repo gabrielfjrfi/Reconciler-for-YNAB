@@ -6,6 +6,8 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- The category card no longer leaves out a whole group that YNAB marks as
+  hidden while categories in it are in use. [028]
 - The balances card and the "No gap" line say "2Up" when the chosen account is
   a joint one. [027]
 - The app opens with a greeting on a clear screen instead of the "Ready to

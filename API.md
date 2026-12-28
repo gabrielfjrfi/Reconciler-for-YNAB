@@ -139,7 +139,10 @@ GET /plans/{planId}/categories
 ```
 
 Returns `data.category_groups`, each with nested `categories`. Filter out any
-group or category where `internal`, `hidden` or `deleted` is true. The
+category where `internal`, `hidden` or `deleted` is true, and any group where
+`internal` or `deleted` is true. A group's own `hidden` is ignored: a hidden
+group can still hold categories in use, so a group is left out only when none
+of its categories remain. The
 `internal` flag is what removes "Inflow: Ready to Assign" and the Credit Card
 Payments group without matching on names. "Inflow: Ready to Assign" is then
 looked up by that exact name among the internal categories and kept apart: the

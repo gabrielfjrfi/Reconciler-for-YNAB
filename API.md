@@ -139,12 +139,12 @@ GET /plans/{planId}/categories
 ```
 
 Returns `data.category_groups`, each with nested `categories`. Filter out any
-category where `internal`, `hidden` or `deleted` is true, and any group where
-`internal` or `deleted` is true. A group's own `hidden` is ignored: a hidden
-group can still hold categories in use, so a group is left out only when none
-of its categories remain. The
-`internal` flag is what removes "Inflow: Ready to Assign" and the Credit Card
-Payments group without matching on names. "Inflow: Ready to Assign" is then
+category where `internal`, `hidden` or `deleted` is true, and any deleted
+group. A group's own `internal` and `hidden` don't decide: YNAB marks some of
+people's own groups as internal (seen 2026-12-28), and they hold categories in
+use. YNAB's own groups are left out by name when they are internal: "Internal
+Master Category", "Credit Card Payments" and "Hidden Categories". A group with
+no category left is dropped. "Inflow: Ready to Assign" is then
 looked up by that exact name among the internal categories and kept apart: the
 app offers it only for money coming in. Deleted categories appear only in
 delta requests.

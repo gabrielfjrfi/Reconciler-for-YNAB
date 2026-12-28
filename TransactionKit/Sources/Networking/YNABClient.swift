@@ -134,13 +134,20 @@ public struct YNABClient: YNABClientProtocol, Sendable {
         return response.normalizedTransactions().values
     }
 
+    /// YNAB's own groups, which hold nothing a person can choose for spending.
+    private static let systemGroupNames: Set<String> = [
+        "Internal Master Category", "Credit Card Payments", "Hidden Categories"
+    ]
+
     public func fetchCategories(planID: String) async throws -> YNABCategoryList {
         let data = try await fetchWithPlanFallback(planID: planID, suffix: "categories")
         let response: CategoryResponse = try decode(data)
         let groups = response.data.categoryGroups.compactMap { group -> YNABCategoryGroup? in
-            // Not `group.hidden`: a hidden group can still hold categories that are in use.
-            // Each category's own flag decides, and a group with none left is dropped below.
-            guard !group.internalFlag, !group.deleted else { return nil }
+            // Not `group.internalFlag` or `group.hidden`: YNAB sets them on people's own groups
+            // too, with categories in use. Each category's own flags decide, and a group with
+            // none left is dropped below.
+            guard !group.deleted,
+                  !(group.internalFlag && Self.systemGroupNames.contains(group.name)) else { return nil }
             let categories: [YNABCategory] = group.categories.compactMap { category in
                 guard !category.internalFlag, !category.hidden, !category.deleted else { return nil }
                 return YNABCategory(id: category.id, name: category.name)

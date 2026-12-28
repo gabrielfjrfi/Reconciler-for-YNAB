@@ -259,7 +259,7 @@ struct NetworkingTests {
 
     @Test("YNAB filters internal, hidden, deleted, and transfer picker values")
     func pickerFiltering() async throws {
-        let categories = Data(#"{"data":{"category_groups":[{"id":"keep","name":"Keep","internal":false,"hidden":false,"deleted":false,"categories":[{"id":"visible","name":"Visible","internal":false,"hidden":false,"deleted":false},{"id":"hidden","name":"Hidden","internal":false,"hidden":true,"deleted":false}]},{"id":"internal","name":"Internal","internal":true,"hidden":false,"deleted":false,"categories":[{"id":"x","name":"X","internal":false,"hidden":false,"deleted":false}]}]}}"#.utf8)
+        let categories = Data(#"{"data":{"category_groups":[{"id":"keep","name":"Keep","internal":false,"hidden":false,"deleted":false,"categories":[{"id":"visible","name":"Visible","internal":false,"hidden":false,"deleted":false},{"id":"hidden","name":"Hidden","internal":false,"hidden":true,"deleted":false}]},{"id":"internal","name":"Credit Card Payments","internal":true,"hidden":false,"deleted":false,"categories":[{"id":"x","name":"X","internal":false,"hidden":false,"deleted":false}]}]}}"#.utf8)
         let payees = Data(#"{"data":{"payees":[{"name":"Zulu","deleted":false,"transfer_account_id":null},{"name":"alpha","deleted":false,"transfer_account_id":null},{"name":"Deleted","deleted":true,"transfer_account_id":null},{"name":"Transfer","deleted":false,"transfer_account_id":"account"}]}}"#.utf8)
         FakeURLProtocol.configure { request, _ in
             request.url?.path.hasSuffix("/categories") == true
@@ -285,6 +285,35 @@ struct NetworkingTests {
         let list = try await client.fetchCategories(planID: "plan")
 
         #expect(list.groups == [.init(id: "reused", name: "Reused", categories: [.init(id: "added", name: "Added")])])
+    }
+
+    /// The shape YNAB really sends: people's own groups can be marked internal.
+    @Test("A person's group marked internal keeps its categories; YNAB's own groups stay out")
+    func internalGroups() async throws {
+        func category(_ name: String, internalFlag: Bool = false) -> String {
+            #"{"id":"\#(name)","name":"\#(name)","internal":\#(internalFlag),"hidden":false,"deleted":false}"#
+        }
+        func group(_ name: String, internalFlag: Bool, _ categories: [String]) -> String {
+            #"{"id":"\#(name)","name":"\#(name)","internal":\#(internalFlag),"hidden":false,"deleted":false,"categories":[\#(categories.joined(separator: ","))]}"#
+        }
+        let groups = [
+            group("Essentials", internalFlag: true, [category("Groceries"), category("System", internalFlag: true)]),
+            group("Travel", internalFlag: false, [category("Trips")]),
+            group("Internal Master Category", internalFlag: true, [
+                category("Inflow: Ready to Assign", internalFlag: true), category("Uncategorized", internalFlag: true)
+            ]),
+            group("Credit Card Payments", internalFlag: true, [category("Visa")]),
+            group("Hidden Categories", internalFlag: true, [])
+        ]
+        let body = Data(#"{"data":{"category_groups":[\#(groups.joined(separator: ","))]}}"#.utf8)
+        FakeURLProtocol.configure { _, _ in .init(status: 200, data: body) }
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+
+        let list = try await client.fetchCategories(planID: "plan")
+
+        #expect(list.groups.map(\.name) == ["Essentials", "Travel"])
+        #expect(list.groups.first?.categories.map(\.name) == ["Groceries"])
+        #expect(list.readyToAssign?.id == "Inflow: Ready to Assign")
     }
 
     @Test("Ready to Assign is found in YNAB's internal group and kept apart", arguments: [false, true])

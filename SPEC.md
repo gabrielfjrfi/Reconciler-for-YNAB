@@ -59,6 +59,11 @@ transaction whose `transferAccount` is in the map is a **linked move**. Having
 a `transferAccount` is not enough by itself: money arriving from someone's
 personal Up account has one too, and it is income.
 
+**Sent transactions** (`sentIDs`, default empty) are the Up transactions known
+to have been entered in YNAB by the app. They only break ties: at the same date
+gap, a sent transaction goes first in passes 1t, 1a, 1p and 1b. Being sent never
+makes or rejects a pair, and doesn't change the order of the stages.
+
 ---
 
 ## 3. Passes, in order
@@ -96,8 +101,8 @@ Pair a linked move (§2) with a YNAB transaction where:
 - the YNAB transaction's `transfer_account_id` is the account the Saver is
   linked to.
 
-Rank by date gap, Up date, Up id, YNAB id; claim one-to-one. The output is a
-direct match.
+Rank by date gap, sent first (`sentIDs`, §2), Up date, Up id, YNAB id; claim
+one-to-one. The output is a direct match.
 
 Linked moves and YNAB transfers to any linked account that are still unmatched
 are then **held back** from every pass up to 4r. Pass 6 sees them again, but
@@ -133,8 +138,8 @@ identical in every stage:
    1. ascending date gap (1a, 1p: `|up.date − ynab.date|`; 1s:
       `|purchase.date − ynab.date|`)
    2. at equal gap, 1a, then 1s, then 1p: a name match wins a tie
-   3. then each kind's own tie-breaks (1a, 1p: Up date, Up id — below; 1s:
-      evenness, YNAB id, purchase id, deposit id — as pass 3).
+   3. then each kind's own tie-breaks (1a, 1p: sent first, Up date, Up id —
+      below; 1s: evenness, YNAB id, purchase id, deposit id — as pass 3).
 2. **1h** runs on what is left (see its own section).
 3. **1b** claims whatever is left on amount and date alone.
 
@@ -199,8 +204,9 @@ Generate every candidate pair satisfying the two conditions, then claim them
 greedily in order of:
 
 1. ascending date gap (same-day pairs first)
-2. ascending Up date
-3. ascending Up id
+2. Up transactions in `sentIDs` (§2) before the others
+3. ascending Up date
+4. ascending Up id
 
 Skip a candidate if either side is already claimed. The last two keys exist
 only to make runs reproducible.
@@ -538,6 +544,15 @@ Saver's YNAB account drifted from its real balance. Pass 1t needs the row to be
 a transfer to that same account, so the wrong entry shows under "Check these
 yourself" and the transfer under "Enter in YNAB". Both need attention.
 
+**Two equal purchases, one of them sent.** Two coffees of −5.00 at the same
+cafe on the same day, and the app entered one of them in YNAB. Nothing in the
+entry says which, so the Up id decided. When the other coffee's id sorted first,
+it took the entry: it left the list although nobody had entered it, and the one
+sent looked as if it still had to be entered. The amounts are equal, so the
+balance identity gave no hint. Putting `sentIDs` first at the same date gap
+fixes it (passes 1t and 1). They don't go before a closer date: a coffee sent
+two days earlier has its own entry.
+
 ## 9. Defaults learned from history
 
 Two conveniences mined from already-reconciled pairs (pass 1 and pass 3
@@ -573,6 +588,7 @@ categories in the fixture.
 | `sharedAccount` | off | skips passes 1s, 1p, 3, 4, 4f, 5, 4r |
 | `transferLinks` | empty | passes 1t, 6 |
 | `unlinkedSavers` | empty | kept out of passes 1s to 4r, except 1a, 1h, 1b |
+| `sentIDs` | empty | tie-break in passes 1t, 1a, 1p, 1b |
 
 ---
 

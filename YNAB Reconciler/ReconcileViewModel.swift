@@ -1685,23 +1685,45 @@ final class ReconcileViewModel {
         categoryHabits = CategoryHabits(transactions: history, selectableIDs: Set(selectable.map(\.id)))
     }
 
-    /// The category last used for this row's payee, while the row has none. It is only shown:
-    /// the person confirms it with the row's radio button, or chooses another.
+    /// The category last used for this row's payee, or the one its Saver usually pays for, while
+    /// the row has none. It is only shown: the person confirms it with the row's radio button, or
+    /// chooses another.
     func suggestedCategory(for row: ActionRow) -> YNABCategory? {
         guard row.isSendable, row.transfer == nil, !isLocked(row), draft(for: row).categoryID == nil else {
             return nil
         }
-        return usualCategories(for: row).first
+        return likelyCategories(for: row).first
     }
 
-    /// Up to three categories for the top of the picker: those used for this payee or, for a
-    /// payee that is new, the ones used most. Ready to Assign has its own section there.
+    /// Up to three categories for the top of the picker: those used for this payee or with the
+    /// Saver that covered it or, when there are none, the ones used most. Ready to Assign has its
+    /// own section there.
     func suggestedCategories(for row: ActionRow) -> [YNABCategory] {
-        var suggestions = usualCategories(for: row)
+        var suggestions = likelyCategories(for: row)
         if suggestions.isEmpty, row.balanceEffectCents < 0 {
             suggestions = categoryHabits.mostUsedCategoryIDs.compactMap { selectableCategory(id: $0, for: row) }
         }
         return Array(suggestions.filter { $0.id != readyToAssign?.id }.prefix(3))
+    }
+
+    /// The payee's categories, then the Saver's. A Saver that pays for one thing says more than the
+    /// payee, so its only category goes first.
+    private func likelyCategories(for row: ActionRow) -> [YNABCategory] {
+        let usual = usualCategories(for: row)
+        let covered = saverCategories(for: row)
+        var seen: Set<String> = []
+        return (covered.count == 1 ? covered + usual : usual + covered).filter { seen.insert($0.id).inserted }
+    }
+
+    /// For a purchase covered from a Saver, the categories of what that Saver covered before, the
+    /// latest first. With none, the only category named like the Saver.
+    private func saverCategories(for row: ActionRow) -> [YNABCategory] {
+        guard let cover = row.cover else { return [] }
+        let learned = categoryHabits.categoryIDs(coveredFrom: cover.ynabAccountID)
+            .compactMap { selectableCategory(id: $0, for: row) }
+        guard learned.isEmpty else { return learned }
+        let alike = categories.flatMap(\.categories).filter { PayeeNames.alike($0.name, cover.saverName) }
+        return alike.count == 1 ? alike : []
     }
 
     private func usualCategories(for row: ActionRow) -> [YNABCategory] {

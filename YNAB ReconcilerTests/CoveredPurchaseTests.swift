@@ -145,7 +145,7 @@ struct CoveredPurchaseTests {
 
         // The circle confirms the suggested category.
         model.toggleSelection(for: row)
-        #expect(model.draft(for: row).categoryName == "Transport")
+        #expect(model.draft(for: row).categoryName == "Holiday trip")
         #expect(model.selectedRowIDs == ["fake-car-rental", "fake-cover"])
         #expect(model.selectedSendCount == 1)
 

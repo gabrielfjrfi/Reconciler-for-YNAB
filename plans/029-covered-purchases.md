@@ -124,8 +124,9 @@ transfer."
   then "Transfer from <YNAB account>", "Covered from Holiday · <date>",
   +$62.40. Everything else shares one card below, as today. Display only: the
   request's order doesn't change. (Owner, 2026-12-29, during the build.)
-- `countLabel` and "Send the other N" count transactions, so a covered purchase
-  counts as 2 here.
+- A covered purchase is one transaction with two movements: `countLabel`, "Send
+  the other N" and the "already in YNAB" counts count it once. A half on its own
+  counts as one.
 - The bottom bar shows "YNAB will move" only when the total isn't $0.00, and
   always "Outstanding afterwards". When the review has transfers it adds one line
   per account, "YNAB <the account's exact name in YNAB> will move", with the
@@ -162,7 +163,7 @@ With `-FixtureSharedAccount -FixtureSaverLinks -FixtureCoveredPurchase`:
    "Covered from Holiday". Nothing is ticked, and Review is off.
 2. The Holiday line says "Differs by -$62.40".
 3. One tap on the circle confirms the category: "1 selected".
-4. Review shows "2 transactions" in one card, and "YNAB Holiday
+4. Review shows "1 transaction": one card with both movements, and "YNAB Holiday
    will move", -$62.40. "YNAB will move" isn't there, because it is $0.00; with
    an ordinary purchase it still is.
 5. Send closes the sheet and shows "Reconciled", "No gap between 2Up and YNAB."

@@ -489,7 +489,7 @@ struct SendCheckTests {
         private var _hiddenReads = 0
         private var _readStatusAfterPost: Int?
         private var _readsAfterPost = 0
-        private var saved: [(date: String, amount: Int, payee: String, account: String?)] = []
+        private var saved: [(date: String, amount: Int, payee: String, category: String?, account: String?)] = []
 
         init(entries: [String] = [], create: Answer = .created) {
             _entries = entries
@@ -552,11 +552,29 @@ struct SendCheckTests {
                 } else {
                     all += saved.enumerated().map { index, entry in
                         let account = entry.account.map { #""transfer_account_id":"\#($0)","# } ?? ""
-                        return #"{"id":"saved-\#(index)","date":"\#(entry.date)","amount":\#(entry.amount),"payee_name":"\#(entry.payee)",\#(account)"cleared":"cleared","deleted":false}"#
+                        let category = entry.category.map { #""category_id":"\#($0)","# } ?? ""
+                        return #"{"id":"saved-\#(index)","date":"\#(entry.date)","amount":\#(entry.amount),"payee_name":"\#(entry.payee)",\#(category)\#(account)"cleared":"cleared","deleted":false}"#
                     }
                 }
                 return #"{"data":{"transactions":[\#(all.joined(separator: ","))]}}"#
             }
+        }
+
+        /// What only a refresh asks for: Up, whose transactions are the two equal purchases, and
+        /// YNAB's categories, payees and balance.
+        private func refreshBody(for url: URL) -> String? {
+            let path = url.path()
+            if url.host() == "api.up.com.au" {
+                let account = #"{"id":"fake-2up-spending","attributes":{"displayName":"2Up Spending","accountType":"TRANSACTIONAL","ownershipType":"JOINT","balance":{"valueInBaseUnits":294055}}}"#
+                if path.hasSuffix("/transactions") {
+                    return #"{"data":[\#(SendCheckTests.cafe("fake-cafe-2")),\#(SendCheckTests.cafe("fake-cafe-1"))],"links":{"next":null}}"#
+                }
+                return path.hasSuffix("/accounts") ? #"{"data":[\#(account)],"links":{"next":null}}"# : #"{"data":\#(account)}"#
+            }
+            if path.hasSuffix("/categories") { return #"{"data":{"category_groups":[]}}"# }
+            if path.hasSuffix("/payees") { return #"{"data":{"payees":[]}}"# }
+            if path.hasSuffix("/accounts/fixture-account") { return #"{"data":{"account":{"balance":0}}}"# }
+            return nil
         }
 
         func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -566,6 +584,7 @@ struct SendCheckTests {
             guard request.httpMethod == "POST" else {
                 if readFails { throw URLError(.networkConnectionLost) }
                 if let readStatusAfterPost, !posts.isEmpty { return answer(readStatusAfterPost, "{}") }
+                if let body = refreshBody(for: request.url!) { return answer(200, body) }
                 return answer(200, readBody(isEntries: request.url?.path().hasSuffix("/transactions") == true))
             }
             let sent = try JSONDecoder().decode(YNABCreateRequest.self, from: request.httpBody ?? Data())
@@ -575,7 +594,7 @@ struct SendCheckTests {
             lock.withLock {
                 _posts.append(sent)
                 for (index, (transaction, account)) in created.enumerated() where _saves(index) {
-                    saved.append((transaction.date.description, transaction.amount, transaction.payeeName ?? "Transfer", account))
+                    saved.append((transaction.date.description, transaction.amount, transaction.payeeName ?? "Transfer", transaction.categoryID, account))
                 }
             }
             switch create {
@@ -774,7 +793,7 @@ struct SendCheckTests {
             await model.confirmSend()
             #expect(some.posts.count == 1)
             #expect(model.sendResultMessage == nil)
-            #expect(model.pushedLog.isEmpty)
+            #expect(model.pushedLog.count == 1)
             let review = try #require(model.review)
             #expect(review.rows.count == 3)
             #expect(review.removed.map(\.reason) == [.alreadyInYNAB])
@@ -939,5 +958,323 @@ struct SendCheckTests {
         #expect(model.review?.rows.isEmpty == true)
         #expect(model.review?.removed.count == 4)
         #expect(model.review?.noticeText.contains("Nothing") == false)
+    }
+
+    // MARK: Equal purchases on one day (plan 030)
+
+    /// An Up purchase of -$5.00 at Corner Cafe.
+    nonisolated private static func cafe(_ id: String) -> String {
+        #"{"id":"\#(id)","attributes":{"status":"SETTLED","description":"Corner Cafe","rawText":null,"createdAt":"2027-01-04T12:00:00+11:00","amount":{"valueInBaseUnits":-500}}}"#
+    }
+
+    /// Only equal purchases at Corner Cafe, with `sending` ticked and the review open.
+    private func reviewingCafes(
+        _ ids: [String] = ["fake-cafe-2", "fake-cafe-1"],
+        sending: Set<String> = ["fake-cafe-2"],
+        ynab: FakeYNAB,
+        log: (any PushedLogStorage)? = nil
+    ) throws -> ReconcileViewModel {
+        let model = ReconcileViewModel(
+            defaults: defaults,
+            credentials: PreviewCredentialStore(),
+            pushedLogStorage: log ?? MemoryPushedLogStorage(),
+            transport: ynab,
+            confirmOwner: { true },
+            pause: { _ in }
+        )
+        model.upToken = "up-placeholder"
+        model.settings.sharedAccount = true
+        model.settings.startDate = Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 1))!
+        model.installSharedAccount(twinPurchases: true)
+        let upJSON = #"{"data":[\#(ids.map(Self.cafe).joined(separator: ","))]}"#
+        model.installFixture(
+            up: try JSONDecoder().decode(UpResponse.self, from: Data(upJSON.utf8)).data,
+            ynab: [],
+            categories: model.categories,
+            payees: [],
+            partnerHandles: "",
+            upAccounts: model.upAccounts,
+            ynabAccounts: model.ynabAccounts
+        )
+        try review(sending, in: model)
+        return model
+    }
+
+    private func review(_ ids: Set<String>, in model: ReconcileViewModel) throws {
+        for id in ids {
+            model.setCategory(
+                YNABCategory(id: "fake-eating-out", name: "Eating out"),
+                for: try addRow(id, in: model)
+            )
+        }
+        model.prepareReview()
+        #expect(model.review?.rows.count == ids.count)
+    }
+
+    private func toEnter(in model: ReconcileViewModel) -> [String] {
+        rows(.add, in: model).map(\.id).sorted()
+    }
+
+    private let cafeEntry = #"{"id":"y-cafe","date":"2027-01-04","amount":-5000,"payee_name":"Corner Cafe","category_id":"fake-eating-out","cleared":"cleared","deleted":false}"#
+
+    @Test func aClearSuccessLeavesTheOtherEqualPurchaseToEnter() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB()
+        let model = try reviewingCafes(ynab: ynab)
+        await model.confirmSend()
+        #expect(ynab.posts.count == 1)
+        #expect(model.review == nil)
+        #expect(model.reconciliation?.matched.map(\.upID) == ["fake-cafe-2"])
+        #expect(toEnter(in: model) == ["fake-cafe-1"])
+        #expect(rows(.sent, in: model).isEmpty)
+
+        try review(["fake-cafe-1"], in: model)
+        await model.confirmSend()
+        #expect(ynab.posts.count == 2)
+        #expect(model.reconciliation?.matched.count == 2)
+        #expect(toEnter(in: model).isEmpty)
+    }
+
+    @Test(arguments: [0, 1])
+    func anUnclearSendOfOneOfTwoCountsAsSentOnceItArrives(hiddenReads: Int) async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB(create: .status(500))
+        ynab.hiddenReads = hiddenReads
+        let model = try reviewingCafes(ynab: ynab)
+        await model.confirmSend()
+        #expect(ynab.posts.count == 1)
+        #expect(model.review == nil)
+        #expect(model.sendResultMessage == nil)
+        #expect(model.pushedLog.keys.sorted() == ["fake-cafe-2"])
+        #expect(toEnter(in: model) == ["fake-cafe-1"])
+    }
+
+    @Test func aLateArrivalIsFoundByTheNextSend() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB(create: .status(500))
+        ynab.hiddenReads = 2
+        let model = try reviewingCafes(ynab: ynab)
+        await model.confirmSend()
+        #expect(model.sendResultMessage == ReconcileViewModel.notInYNABYetMessage)
+        #expect(model.pushedLog.isEmpty)
+
+        await model.confirmSend()
+
+        #expect(ynab.posts.count == 1)
+        #expect(model.pushedLog.keys.sorted() == ["fake-cafe-2"])
+        let review = try #require(model.review)
+        #expect(review.rows.isEmpty)
+        #expect(review.removed.map(\.reason) == [.alreadyInYNAB])
+        #expect(toEnter(in: model) == ["fake-cafe-1"])
+    }
+
+    @Test func aLateArrivalIsFoundBeforeSendingTheOtherOne() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB(create: .status(500))
+        ynab.hiddenReads = 2
+        let model = try reviewingCafes(ynab: ynab)
+        await model.confirmSend()
+        model.review = nil
+        model.toggleSelection(for: try addRow("fake-cafe-2", in: model))
+        ynab.create = .created
+        try review(["fake-cafe-1"], in: model)
+
+        await model.confirmSend()
+
+        #expect(ynab.posts.count == 2)
+        #expect(model.pushedLog.keys.sorted() == ["fake-cafe-1", "fake-cafe-2"])
+        #expect(model.reconciliation?.matched.count == 2)
+    }
+
+    @Test func aLateArrivalIsFoundByARefresh() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB(create: .status(500))
+        ynab.hiddenReads = 2
+        let model = try reviewingCafes(ynab: ynab)
+        await model.confirmSend()
+        #expect(model.pushedLog.isEmpty)
+        model.review = nil
+
+        await model.refresh()
+
+        #expect(model.lastRefreshDate != nil)
+        #expect(model.statusMessage == nil)
+        #expect(ynab.posts.count == 1)
+        #expect(model.pushedLog.keys.sorted() == ["fake-cafe-2"])
+        #expect(model.reconciliation?.matched.map(\.upID) == ["fake-cafe-2"])
+        #expect(toEnter(in: model) == ["fake-cafe-1"])
+    }
+
+    @Test func anEqualEntryFromBeforeNeverCountsAsArrived() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        // fake-cafe-1 was entered by hand, so only fake-cafe-2 is left to send.
+        let ynab = FakeYNAB(entries: [cafeEntry], create: .status(500))
+        ynab.saves = { _ in false }
+        let model = try reviewingCafes(ynab: ynab)
+        await model.confirmSend()
+        #expect(ynab.posts.count == 1)
+        #expect(model.sendResultMessage == ReconcileViewModel.notInYNABYetMessage)
+        #expect(model.pushedLog.isEmpty)
+
+        // Nor at the next attempt, which sends again and works.
+        ynab.saves = { _ in true }
+        await model.confirmSend()
+        #expect(ynab.posts.count == 2)
+        #expect(model.pushedLog.keys.sorted() == ["fake-cafe-2"])
+        #expect(model.review == nil)
+        #expect(model.reconciliation?.matched.count == 2)
+    }
+
+    @Test func ofThreeEqualOnesOnlyTheOneThatArrivedIsLogged() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB(create: .status(500))
+        ynab.saves = { $0 == 0 }
+        let model = try reviewingCafes(["z", "y", "x", "a-unsent"], sending: ["x", "y", "z"], ynab: ynab)
+        await model.confirmSend()
+        #expect(ynab.posts.count == 1)
+        #expect(model.pushedLog.count == 1)
+        #expect(model.review?.rows.count == 2)
+        #expect(model.review?.removed.map(\.reason) == [.alreadyInYNAB])
+        #expect(toEnter(in: model).count == 3)
+
+        // The entry that arrived is never taken for one of the other two.
+        ynab.create = .created
+        ynab.saves = { _ in true }
+        await model.confirmSend()
+        #expect(ynab.posts.map(\.transactions.count) == [3, 2])
+        #expect(model.pushedLog.keys.sorted() == ["x", "y", "z"])
+        #expect(toEnter(in: model) == ["a-unsent"])
+    }
+
+    /// Reads what the previous version wrote, from a folder of its own.
+    nonisolated private final class TemporaryFiles: FileManager, @unchecked Sendable {
+        let folder = URL.temporaryDirectory.appending(path: "PushedLog-\(UUID().uuidString)")
+        override func url(
+            for directory: FileManager.SearchPathDirectory,
+            in domain: FileManager.SearchPathDomainMask,
+            appropriateFor url: URL?,
+            create shouldCreate: Bool
+        ) throws -> URL { folder }
+    }
+
+    @Test func aLogFromThePreviousVersionDecidesBetweenEqualPurchases() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let files = TemporaryFiles()
+        defer { try? FileManager.default.removeItem(at: files.folder) }
+        let storage = try DiskPushedLogStorage(fileManager: files)
+        try Data(#"{"fake-cafe-2" : "2026-12-28T09:00:00Z"}"#.utf8)
+            .write(to: files.folder.appending(path: "ynab-pushed.json"))
+
+        let model = ReconcileViewModel(
+            defaults: defaults,
+            credentials: PreviewCredentialStore(),
+            pushedLogStorage: storage
+        )
+        #expect(!model.pushedLogNeedsReset)
+        #expect(model.pushedLog.keys.sorted() == ["fake-cafe-2"])
+        model.settings.sharedAccount = true
+        let entries = try JSONDecoder().decode(
+            YNABResponse.self,
+            from: Data(#"{"data":{"transactions":[\#(cafeEntry)]}}"#.utf8)
+        ).normalizedTransactions().values
+        model.installSharedAccount(twinPurchases: true, entries: entries)
+        #expect(model.reconciliation?.matched.map(\.upID) == ["fake-cafe-2"])
+        #expect(toEnter(in: model) == ["fake-cafe-1"])
+    }
+
+    @Test func anotherPlanForgetsTheUnclearSend() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB(create: .status(500))
+        ynab.hiddenReads = 2
+        let model = try reviewingCafes(ynab: ynab)
+        await model.confirmSend()
+        model.review = nil
+        model.select(PickerOption(id: "other", name: "Other", balanceCents: nil), for: .ynabPlan)
+        model.settings.ynabPlanID = "fixture-plan"
+        model.settings.ynabAccountID = "fixture-account"
+
+        await model.refresh()
+
+        #expect(model.lastRefreshDate != nil)
+        #expect(model.pushedLog.isEmpty)
+    }
+}
+
+/// Which YNAB entries count as arrived after an unclear answer (plan 030).
+struct UnresolvedSendTests {
+    private func entry(_ upID: String, payee: String, known: Set<String> = []) throws -> UnresolvedSend.Entry {
+        .init(
+            sourceIDs: [upID],
+            transaction: YNABCreateTransaction(
+                accountID: "account",
+                date: try LocalDate(isoDate: "2027-01-04"),
+                amount: -5_000,
+                payeeName: payee,
+                categoryID: "food",
+                cleared: "cleared"
+            ),
+            transferAccountID: nil,
+            knownYNABIDs: known
+        )
+    }
+
+    private func found(_ id: String, payee: String = "Cafe", _ fields: String = #""category_id":"food""#, date: String = "2027-01-04", amount: Int = -5_000) throws -> YNABTransaction {
+        try JSONDecoder().decode(YNABTransaction.self, from: Data(
+            #"{"id":"\#(id)","date":"\#(date)","amount":\#(amount),"payee_name":"\#(payee)",\#(fields),"cleared":"cleared","deleted":false}"#.utf8
+        ))
+    }
+
+    private func send(_ entries: UnresolvedSend.Entry...) -> UnresolvedSend {
+        var send = UnresolvedSend(planID: "plan", accountID: "account")
+        entries.forEach { send.add($0) }
+        return send
+    }
+
+    @Test func anEqualPayeeGoesFirst() throws {
+        var send = send(try entry("cafe", payee: "Cafe"), try entry("bakery", payee: "Bakery"))
+        #expect(send.takeArrivals(in: [try found("y1", payee: "Bakery")]) == ["bakery"])
+        // The same entry isn't counted again; a renamed payee still counts.
+        #expect(send.takeArrivals(in: [try found("y1", payee: "Bakery")]).isEmpty)
+        #expect(send.takeArrivals(in: [try found("y2", payee: "Renamed")]) == ["cafe"])
+        #expect(send.entries.isEmpty)
+    }
+
+    @Test func anythingElseIsNotIt() throws {
+        var send = send(try entry("cafe", payee: "Cafe", known: ["before"]))
+        #expect(send.takeArrivals(in: [
+            try found("before"),
+            try found("day", date: "2027-01-05"),
+            try found("amount", amount: -5_010),
+            try found("category", #""category_id":"rent""#),
+            try found("none", #""category_id":null"#)
+        ]).isEmpty)
+        #expect(send.entries.count == 1)
+    }
+
+    @Test func aRepeatedAttemptKeepsWhatWasThereBeforeTheFirst() throws {
+        var send = send(try entry("cafe", payee: "Cafe"), try entry("cafe", payee: "Cafe", known: ["y1"]))
+        #expect(send.entries.count == 1)
+        #expect(send.takeArrivals(in: [try found("y1")]) == ["cafe"])
+    }
+
+    @Test func aTransferNeedsTheSameAccount() throws {
+        let transfer = UnresolvedSend.Entry(
+            sourceIDs: ["move"],
+            transaction: YNABCreateTransaction(
+                accountID: "account",
+                date: try LocalDate(isoDate: "2027-01-04"),
+                amount: -5_000,
+                transferPayeeID: "payee-holiday",
+                cleared: "cleared"
+            ),
+            transferAccountID: "holiday",
+            knownYNABIDs: []
+        )
+        var send = send(transfer)
+        #expect(send.takeArrivals(in: [
+            try found("other", #""transfer_account_id":"rainy""#),
+            try found("spending", #""transfer_account_id":null"#)
+        ]).isEmpty)
+        #expect(send.takeArrivals(in: [try found("y1", #""transfer_account_id":"holiday""#)]) == ["move"])
     }
 }

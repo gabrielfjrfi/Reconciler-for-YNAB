@@ -169,6 +169,8 @@ Since `import_id` is omitted (see API.md), YNAB doesn't prevent duplicates.
 Two things do.
 
 **The pushed log** maps Up transaction id to a timestamp. It lives on one phone.
+Its ids are also the engine's `sentIDs`: of two equal purchases on the same day,
+YNAB's entry is matched to the one that was sent (SPEC.md §3, pass 1).
 
 **The check just before sending** covers another phone, and a send whose answer
 got lost. After Face ID, the app reads the YNAB account again, reconciles the Up
@@ -179,11 +181,21 @@ app sends exactly what was shown, or nothing. Two people sending within the
 same second or two can still create a duplicate.
 
 After a timeout, a lost connection, a 5xx or an unreadable answer, the app reads
-YNAB again to find out what happened. If everything arrived, it counts as sent.
-If some did, the review stays without those rows. If nothing did, or YNAB can't
-be read, the app says so, logs nothing, and never says that nothing was sent. It
-never repeats a create by itself. After a clear success, the log is saved before
-YNAB is read again.
+YNAB again to find out what happened. Matching can't tell whether an entry is
+the one just sent or an equal one, so it compares with the ids YNAB held at the
+check before the first attempt: an entry sent has **arrived** when YNAB holds a
+new one with the same date, amount and category (or transfer account). What
+arrived is logged as sent straight away, before the results are shown. If
+everything arrived, it counts as sent. If some did, the review stays without
+those rows. If nothing did, or YNAB can't be read, the app says so, logs nothing,
+and never says that nothing was sent. It never repeats a create by itself. After
+a clear success, the log is saved before YNAB is read again.
+
+What hasn't arrived yet is the **unresolved send** (`UnresolvedSend`), in memory
+only. The check before the next Send and a refresh both look for late arrivals
+first. It is forgotten when everything in it has arrived, when the YNAB plan or
+account changes, or when a later send has a clear success or is refused by YNAB.
+If the app is closed before that, it is lost.
 
 **A share logs two ids** — the purchase and the repayment — or the repayment
 could be sent again on its own afterwards. **A covered purchase logs two ids**

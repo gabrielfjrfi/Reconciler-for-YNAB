@@ -11,12 +11,15 @@ extension ReconcileViewModel {
     /// "Not in YNAB" and Car is still to link. With `alreadyInYNAB` (`-FixtureAlreadyInYNAB`),
     /// the check before sending finds Greengrocer in YNAB, and Face ID is skipped. With
     /// `coveredPurchase` (`-FixtureCoveredPurchase`), the only rows are a purchase and its cover
-    /// from Holiday, Car is "Not in YNAB" too, and Face ID is skipped. With `sendUnclear`
-    /// (`-FixtureSendUnclear`), YNAB saves the first send but answers 500.
+    /// from Holiday, Car is "Not in YNAB" too, and Face ID is skipped. With `twinPurchases`
+    /// (`-FixtureTwinPurchases`), the only rows are two equal purchases of the same day, the second
+    /// of which has the Up id that sorts first; Car and Face ID are as for `coveredPurchase`. With
+    /// `sendUnclear` (`-FixtureSendUnclear`), YNAB saves the first send but answers 500.
     static func sharedAccountLaunch(
         linked: Bool = false,
         alreadyInYNAB: Bool = false,
         coveredPurchase: Bool = false,
+        twinPurchases: Bool = false,
         sendUnclear: Bool = false
     ) -> ReconcileViewModel {
         let suiteName = "FixtureSharedAccount"
@@ -29,7 +32,7 @@ extension ReconcileViewModel {
         let box = FixtureModelBox()
         let skipFaceID: @MainActor () async throws -> Bool = { true }
         let ynab = FakeSharedAccountYNAB(
-            accounts: fakeYNABAccounts(coveredPurchase: coveredPurchase),
+            accounts: fakeYNABAccounts(coveredPurchase: coveredPurchase, twinPurchases: twinPurchases),
             alreadyInYNAB: alreadyInYNAB,
             firstSendIsUnclear: sendUnclear
         )
@@ -40,13 +43,19 @@ extension ReconcileViewModel {
             transport: ynab,
             authenticator: FakeSetupAuthenticator(),
             tokenRelay: OfflineTokenRelay(),
-            confirmOwner: alreadyInYNAB || coveredPurchase ? skipFaceID : nil,
-            fixtureRefresh: { [box] in box.model?.installSharedAccount(coveredPurchase: coveredPurchase, ynab: ynab) }
+            confirmOwner: alreadyInYNAB || coveredPurchase || twinPurchases ? skipFaceID : nil,
+            fixtureRefresh: { [box] in
+                box.model?.installSharedAccount(
+                    coveredPurchase: coveredPurchase,
+                    twinPurchases: twinPurchases,
+                    ynab: ynab
+                )
+            }
         )
         box.model = model
         model.settings.sharedAccount = linked
         model.settings.startDate = Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 1))!
-        model.installSharedAccount(coveredPurchase: coveredPurchase)
+        model.installSharedAccount(coveredPurchase: coveredPurchase, twinPurchases: twinPurchases)
         if linked {
             var links: [String: SaverLink] = [
                 "fake-saver-holiday": .ynabAccount(id: "fake-ynab-holiday"),
@@ -54,15 +63,24 @@ extension ReconcileViewModel {
                 "fake-saver-home": .ynabAccount(id: "fake-ynab-home"),
                 "fake-saver-gifts": .notInYNAB
             ]
-            if coveredPurchase { links["fake-saver-car"] = .notInYNAB }
+            if coveredPurchase || twinPurchases { links["fake-saver-car"] = .notInYNAB }
             model.setSaverLinks(links)
         }
         return model
     }
 
-    private static func fakeYNABAccounts(coveredPurchase: Bool) -> [YNABAccountSummary] {
+    private static func fakeYNABAccounts(coveredPurchase: Bool, twinPurchases: Bool) -> [YNABAccountSummary] {
         func savings(_ id: String, _ name: String, _ cents: Int) -> YNABAccountSummary {
             YNABAccountSummary(id: id, name: name, type: "savings", balanceCents: cents, onBudget: true, transferPayeeID: "payee-\(id)")
+        }
+        if twinPurchases {
+            // $10.00 more than Up: the two purchases. Every Saver matches.
+            return [
+                savings("fixture-account", "2Up", 295_055),
+                savings("fake-ynab-holiday", "Holiday", 230_000),
+                savings("fake-ynab-rainy", "Rainy Day Fund", 486_240),
+                savings("fake-ynab-home", "Home deposit", 1_825_000)
+            ]
         }
         return [
             savings("fixture-account", "2Up", coveredPurchase ? 294_055 : 147_475),
@@ -74,9 +92,10 @@ extension ReconcileViewModel {
 
     /// Installs the made-up rows, accounts and balances as if a refresh had fetched them. With
     /// `ynab`, YNAB's side is what that fake holds now, including what was sent to it.
-    fileprivate func installSharedAccount(coveredPurchase: Bool, ynab: FakeSharedAccountYNAB) {
+    fileprivate func installSharedAccount(coveredPurchase: Bool, twinPurchases: Bool, ynab: FakeSharedAccountYNAB) {
         installSharedAccount(
             coveredPurchase: coveredPurchase,
+            twinPurchases: twinPurchases,
             entries: ynab.entries,
             ynabAccounts: ynab.accounts
         )
@@ -84,12 +103,16 @@ extension ReconcileViewModel {
 
     func installSharedAccount(
         coveredPurchase: Bool = false,
+        twinPurchases: Bool = false,
         entries: [YNABTransaction] = [],
         ynabAccounts: [YNABAccountSummary]? = nil
     ) {
         let rows: [(id: String, description: String, cents: Int, time: String, other: String?)] = coveredPurchase ? [
             ("fake-cover", "Cover from Holiday", 6_240, "2027-01-04T12:02:00", "fake-saver-holiday"),
             ("fake-car-rental", "Car Rental", -6_240, "2027-01-04T12:00:00", nil)
+        ] : twinPurchases ? [
+            ("fake-cafe-2", "Corner Cafe", -500, "2027-01-04T15:00:00", nil),
+            ("fake-cafe-1", "Corner Cafe", -500, "2027-01-04T09:00:00", nil)
         ] : [
             ("fake-alex-in", "Transfer from Alex", 180_000, "2027-01-05T12:00:00", "fake-alex"),
             ("fake-holiday-out", "Transfer to Holiday", -30_000, "2027-01-05T12:00:00", "fake-saver-holiday"),
@@ -105,14 +128,14 @@ extension ReconcileViewModel {
         func saver(_ id: String, _ name: String, _ cents: Int) -> UpAccountSummary {
             UpAccountSummary(id: id, displayName: name, accountType: "SAVER", balanceCents: cents, ownershipType: "JOINT")
         }
-        let ynabAccounts = ynabAccounts ?? Self.fakeYNABAccounts(coveredPurchase: coveredPurchase)
+        let ynabAccounts = ynabAccounts ?? Self.fakeYNABAccounts(coveredPurchase: coveredPurchase, twinPurchases: twinPurchases)
         settings.upAccountID = "fake-2up-spending"
         accountBalances = AccountBalances(
             upCents: 294_055,
             ynabCents: ynabAccounts.first { $0.id == "fixture-account" }?.balanceCents ?? 0
         )
-        // Greengrocer and Car Rental have been used before; Alex hasn't, so that row still asks for a category.
-        let historyJSON = #"{"data":{"transactions":[{"id":"fake-old-1","date":"2026-12-20","amount":-61500,"payee_name":"Greengrocer","category_id":"fake-groceries","category_name":"Groceries","cleared":"cleared","deleted":false},{"id":"fake-old-2","date":"2026-12-18","amount":-24000,"payee_name":"Corner Bistro","category_id":"fake-eating-out","category_name":"Eating out","cleared":"cleared","deleted":false},{"id":"fake-old-3","date":"2026-12-12","amount":-58000,"payee_name":"Car Rental","category_id":"fake-transport","category_name":"Transport","cleared":"cleared","deleted":false}]}}"#
+        // Greengrocer, Car Rental and Corner Cafe have been used before; Alex hasn't, so that row still asks for a category.
+        let historyJSON = #"{"data":{"transactions":[{"id":"fake-old-1","date":"2026-12-20","amount":-61500,"payee_name":"Greengrocer","category_id":"fake-groceries","category_name":"Groceries","cleared":"cleared","deleted":false},{"id":"fake-old-2","date":"2026-12-18","amount":-24000,"payee_name":"Corner Bistro","category_id":"fake-eating-out","category_name":"Eating out","cleared":"cleared","deleted":false},{"id":"fake-old-3","date":"2026-12-12","amount":-58000,"payee_name":"Car Rental","category_id":"fake-transport","category_name":"Transport","cleared":"cleared","deleted":false},{"id":"fake-old-4","date":"2026-12-10","amount":-7000,"payee_name":"Corner Cafe","category_id":"fake-eating-out","category_name":"Eating out","cleared":"cleared","deleted":false}]}}"#
         installFixture(
             up: try! JSONDecoder().decode(UpResponse.self, from: Data(upJSON.utf8)).data,
             ynab: entries,

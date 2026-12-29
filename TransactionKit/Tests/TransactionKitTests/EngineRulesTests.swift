@@ -608,6 +608,103 @@ struct EngineRulesTests {
         #expect(result.totals.identityHolds)
     }
 
+    // MARK: Equal purchases, one of them sent by the app
+
+    /// A purchase the app didn't send, and the YNAB entry of the one it did.
+    struct Twin: CustomTestStringConvertible, Sendable {
+        let testDescription: String
+        let otherID: String
+        var otherShop = "Cafe"
+        var otherDay = "2026-12-29"
+        var payeeSent = "Cafe"
+        /// What the entry is matched to when the engine doesn't know what was sent.
+        let matchedWithoutSentIDs: String
+    }
+
+    @Test("An entry is matched to the purchase that was sent, not to its twin", arguments: [
+        Twin(testDescription: "Same shop, sorts first", otherID: "a-other", matchedWithoutSentIDs: "a-other"),
+        Twin(testDescription: "Same shop, sorts last", otherID: "z-other", matchedWithoutSentIDs: "m-sent"),
+        Twin(testDescription: "Another shop, sorts first", otherID: "a-other", otherShop: "Bakery", matchedWithoutSentIDs: "m-sent"),
+        Twin(testDescription: "Another shop, sorts last", otherID: "z-other", otherShop: "Bakery", matchedWithoutSentIDs: "m-sent"),
+        Twin(testDescription: "Another shop, payee renamed, sorts first", otherID: "a-other", otherShop: "Bakery", payeeSent: "Lunch", matchedWithoutSentIDs: "a-other"),
+        Twin(testDescription: "The day before, sorts first", otherID: "a-other", otherDay: "2026-12-28", matchedWithoutSentIDs: "m-sent"),
+        Twin(testDescription: "The day before, sorts last", otherID: "z-other", otherDay: "2026-12-28", matchedWithoutSentIDs: "m-sent")
+    ])
+    func sentPurchaseBeatsItsTwin(twin: Twin) throws {
+        let up = try upTransactions([
+            bank("m-sent", "Cafe", -500, "2026-12-29"),
+            bank(twin.otherID, twin.otherShop, -500, twin.otherDay)
+        ])
+        let ynab = try ynabTransactions([budget("entry", twin.payeeSent, -5_000, "2026-12-29")])
+
+        for sharedAccount in [true, false] {
+            let without = Reconciler().reconcile(up: up, ynab: ynab, parameters: .init(sharedAccount: sharedAccount))
+            #expect(without.matched.map(\.upID) == [twin.matchedWithoutSentIDs])
+
+            let with = Reconciler().reconcile(
+                up: up,
+                ynab: ynab,
+                parameters: .init(sharedAccount: sharedAccount, sentIDs: ["m-sent"])
+            )
+            #expect(with.matched.map(\.upID) == ["m-sent"])
+            #expect(with.adds.map(\.upID) == [twin.otherID])
+            #expect(with.totals.identityHolds)
+        }
+    }
+
+    @Test("Of two equal payments to a partner, the entry goes to the one sent")
+    func sentPartnerPaymentBeatsItsTwin() throws {
+        let up = try upTransactions([
+            bank("a-other", "$partner", -500, "2026-12-29"),
+            bank("m-sent", "$partner", -500, "2026-12-29")
+        ])
+        let ynab = try ynabTransactions([budget("entry", "Bakery", -5_000, "2026-12-29")])
+        func matched(_ sentIDs: Set<String>) -> [String] {
+            Reconciler().reconcile(
+                up: up,
+                ynab: ynab,
+                parameters: .init(partners: ["$partner"], sentIDs: sentIDs)
+            ).matched.map(\.upID)
+        }
+        #expect(matched([]) == ["a-other"])
+        #expect(matched(["m-sent"]) == ["m-sent"])
+    }
+
+    @Test("Of two equal transfers to one Saver, the entry goes to the one sent")
+    func sentTransferBeatsItsTwin() throws {
+        let up = try upTransactions([
+            bank("a-other", "Transfer to A", -5_000, "2026-09-14", transferAccount: "saver-a"),
+            bank("m-sent", "Transfer to A", -5_000, "2026-09-14", transferAccount: "saver-a")
+        ])
+        let ynab = try ynabTransactions([
+            budget("entry", "Transfer : A", -50_000, "2026-09-14", transferAccount: "ynab-a")
+        ])
+        var parameters = linked
+        #expect(Reconciler().reconcile(up: up, ynab: ynab, parameters: parameters).matched.map(\.upID) == ["a-other"])
+
+        parameters.sentIDs = ["m-sent"]
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: parameters)
+        #expect(result.matched.map(\.upID) == ["m-sent"])
+        #expect(result.adds.map(\.upID) == ["a-other"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A sent purchase two days away doesn't beat an equal one of the same day")
+    func closestDateBeatsSent() throws {
+        let up = try upTransactions([
+            bank("a-sent", "Cafe", -500, "2026-12-27"),
+            bank("z-other", "Cafe", -500, "2026-12-29")
+        ])
+        let ynab = try ynabTransactions([budget("entry", "Cafe", -5_000, "2026-12-29")])
+        let result = Reconciler().reconcile(
+            up: up,
+            ynab: ynab,
+            parameters: .init(sharedAccount: true, sentIDs: ["a-sent"])
+        )
+        #expect(result.matched.map(\.upID) == ["z-other"])
+        #expect(result.adds.map(\.upID) == ["a-sent"])
+    }
+
     // MARK: Builders
 
     private func bank(

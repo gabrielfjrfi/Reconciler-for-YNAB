@@ -20,9 +20,6 @@ moves them into the table.
   adds them up, and point people whose Savers have their own YNAB accounts to
   the single-account option.
 - The category card's title shows small instead of large, as in the mockup.
-- Two purchases of the same amount on the same day, only one of them sent:
-  YNAB's entry can be matched to the other one, so after an unclear answer a
-  second Send could create a duplicate.
 - Row details screen goes stale after "Use recommended match".
 - "Paired with repayment" row text is cut off.
 - Engine (pass 4r): a full repayment that also got a pass-4 shortlist stays

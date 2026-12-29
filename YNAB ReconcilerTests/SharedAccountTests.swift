@@ -280,13 +280,17 @@ struct SaverLinksTests {
         #expect(store.load(planID: "plan").isEmpty)
     }
 
-    @Test func linkedMovesAreTickedAndNeedNoCategory() throws {
+    @Test func linkedMovesStartUntickedAndNeedNoCategory() throws {
         let model = ReconcileViewModel.sharedAccountLaunch(linked: true)
-        #expect(model.selectedRowIDs == ["fake-holiday-out", "fake-rainy-in"])
+        #expect(model.selectedRowIDs.isEmpty)
+        #expect(!model.canReview)
 
         let holiday = try addRow("fake-holiday-out", in: model)
         #expect(holiday.transfer == .linked(ynabAccountID: "fake-ynab-holiday", accountName: "Holiday"))
         #expect(holiday.detail == "Transfer")
+        #expect(model.isReadyToSend(holiday))
+        model.toggleSelection(for: holiday)
+        #expect(model.selectedRowIDs == ["fake-holiday-out"])
 
         let car = try addRow("fake-car-out", in: model)
         #expect(car.transfer == .unlinkedSaver(name: "Car"))
@@ -301,11 +305,16 @@ struct SaverLinksTests {
         #expect(!model.isReadyToSend(alex))
     }
 
-    @Test func anUntickedTransferStaysUnticked() async throws {
+    @Test func aTransferKeepsThePersonsChoiceAfterReconcilingAgain() async throws {
         let model = ReconcileViewModel.sharedAccountLaunch(linked: true)
+        await model.refresh()
+        #expect(model.selectedRowIDs.isEmpty)
         model.toggleSelection(for: try addRow("fake-holiday-out", in: model))
         await model.refresh()
-        #expect(model.selectedRowIDs == ["fake-rainy-in"])
+        #expect(model.selectedRowIDs == ["fake-holiday-out"])
+        model.toggleSelection(for: try addRow("fake-holiday-out", in: model))
+        await model.refresh()
+        #expect(model.selectedRowIDs.isEmpty)
     }
 
     @Test func changingALinkChangesTheRow() throws {
@@ -313,7 +322,9 @@ struct SaverLinksTests {
         var links = model.saverLinks
         links["fake-saver-car"] = .ynabAccount(id: "fake-ynab-holiday")
         model.setSaverLinks(links)
-        #expect(model.selectedRowIDs.contains("fake-car-out"))
+        #expect(!model.selectedRowIDs.contains("fake-car-out"))
+        model.toggleSelection(for: try addRow("fake-car-out", in: model))
+        #expect(model.selectedRowIDs == ["fake-car-out"])
 
         links["fake-saver-car"] = .notInYNAB
         model.setSaverLinks(links)
@@ -325,6 +336,9 @@ struct SaverLinksTests {
 
     @Test func theReviewNamesTheTransferAndSendsAPayeeID() throws {
         let model = ReconcileViewModel.sharedAccountLaunch(linked: true)
+        for id in ["fake-holiday-out", "fake-rainy-in"] {
+            model.toggleSelection(for: try addRow(id, in: model))
+        }
         model.prepareReview()
         let review = try #require(model.review)
         #expect(review.rows.map(\.payee) == ["Transfer to Holiday", "Transfer from Rainy Day Fund"])
@@ -395,13 +409,16 @@ struct SaverBalanceTests {
         #expect(status(up: 100, ynab: 100) == .matches)
         // Equal balances need nothing, even with a transfer on screen.
         #expect(status(up: 100, ynab: 100, [(-50, false)]) == .matches)
-        #expect(status(up: 150, ynab: 100, [(-50, false)]) == .matchesAfterTransfers(count: 1))
-        #expect(status(up: 50, ynab: 100, [(50, false)]) == .matchesAfterTransfers(count: 1))
-        #expect(status(up: 170, ynab: 100, [(-50, false), (-20, true)]) == .matchesAfterTransfers(count: 1))
+        // A sent transfer explains it, in either direction.
         #expect(status(up: 150, ynab: 100, [(-50, true)]) == .matchesAfterRefresh)
-        #expect(status(up: 150, ynab: 100) == .moreInUp(cents: 50))
-        #expect(status(up: 60, ynab: 100) == .moreInYNAB(cents: 40))
-        #expect(status(up: 160, ynab: 100, [(-50, false)]) == .moreInUp(cents: 10))
+        #expect(status(up: 50, ynab: 100, [(50, true)]) == .matchesAfterRefresh)
+        #expect(status(up: 150, ynab: 100, [(-50, true), (-20, false)]) == .matchesAfterRefresh)
+        // The plain Up − YNAB, whatever is still to send or only partly explains it.
+        #expect(status(up: 150, ynab: 100) == .differs(cents: 50))
+        #expect(status(up: 60, ynab: 100) == .differs(cents: -40))
+        #expect(status(up: 150, ynab: 100, [(-50, false)]) == .differs(cents: 50))
+        #expect(status(up: 170, ynab: 100, [(-50, false), (-20, true)]) == .differs(cents: 70))
+        #expect(status(up: 160, ynab: 100, [(-50, true)]) == .differs(cents: 60))
     }
 
     @Test func saversSharingAnAccountAreAddedTogether() {
@@ -431,9 +448,12 @@ struct SaverBalanceTests {
         #expect(good.attention.isEmpty)
         #expect(good.matchingText == "2 Savers match")
 
-        let mixed = SaverSummary([line("a", .moreInUp(cents: 5)), line("b", .matchesAfterTransfers(count: 1)), line("c", .matches)])
+        let mixed = SaverSummary([line("a", .differs(cents: 5)), line("b", .matchesAfterRefresh), line("c", .matches)])
         #expect(mixed.attention.map(\.id) == ["a", "b"])
-        #expect(mixed.matchingText == "1 other Saver matches")
+        #expect(mixed.matchingText == "1 other matches")
+        let two = SaverSummary([line("a", .unlinked), line("b", .matches), line("c", .matches)])
+        #expect(two.matchingText == "2 others match")
+        #expect(SaverSummary([line("a", .matches)]).matchingText == "1 Saver matches")
 
         #expect(SaverSummary([line("a", .unlinked)]).matchingText == nil)
         #expect(SaverSummary([]).matchingText == nil)
@@ -441,9 +461,9 @@ struct SaverBalanceTests {
 
     @Test func theFixtureShowsEveryKindInOrder() {
         let model = ReconcileViewModel.sharedAccountLaunch(linked: true)
-        #expect(model.saverBalances.map(\.name) == ["Rainy day", "Car", "Holiday", "Home"])
+        #expect(model.saverBalances.map(\.name) == ["Holiday", "Rainy day", "Car", "Home"])
         #expect(model.saverBalances.map(\.status) == [
-            .moreInUp(cents: 1_240), .unlinked, .matchesAfterTransfers(count: 1), .matches
+            .differs(cents: 30_000), .differs(cents: -13_760), .unlinked, .matches
         ])
 
         model.settings.upAccountID = ""
@@ -455,7 +475,8 @@ struct SaverBalanceTests {
 /// Reading YNAB again just before sending (plan 023).
 @MainActor
 struct SendCheckTests {
-    /// Answers reads with `entries` and creates with `create`; records the creates.
+    /// Answers reads with `entries` and creates with `create`; records the creates. What `saves`
+    /// lets through is in later reads, with balances that follow, as in YNAB.
     nonisolated private final class FakeYNAB: HTTPTransport, @unchecked Sendable {
         enum Answer { case created, status(Int), failure(any Error), body(String) }
 
@@ -464,6 +485,11 @@ struct SendCheckTests {
         private var _create: Answer
         private var _readFails = false
         private var _posts: [YNABCreateRequest] = []
+        private var _saves: (Int) -> Bool = { _ in true }
+        private var _hiddenReads = 0
+        private var _readStatusAfterPost: Int?
+        private var _readsAfterPost = 0
+        private var saved: [(date: String, amount: Int, payee: String, account: String?)] = []
 
         init(entries: [String] = [], create: Answer = .created) {
             _entries = entries
@@ -483,6 +509,55 @@ struct SendCheckTests {
             set { lock.withLock { _readFails = newValue } }
         }
         var posts: [YNABCreateRequest] { lock.withLock { _posts } }
+        /// Which entries of a create YNAB keeps, by position.
+        var saves: (Int) -> Bool {
+            get { lock.withLock { _saves } }
+            set { lock.withLock { _saves = newValue } }
+        }
+        /// How many reads of the entries after a create still miss what was saved.
+        var hiddenReads: Int {
+            get { lock.withLock { _hiddenReads } }
+            set { lock.withLock { _hiddenReads = newValue } }
+        }
+        /// The status every read answers once something was posted.
+        var readStatusAfterPost: Int? {
+            get { lock.withLock { _readStatusAfterPost } }
+            set { lock.withLock { _readStatusAfterPost = newValue } }
+        }
+        var readsAfterPost: Int { lock.withLock { _readsAfterPost } }
+
+        private static let accounts: [(id: String, name: String, balance: Int)] = [
+            ("fixture-account", "2Up", 1_474_750),
+            ("fake-ynab-holiday", "Holiday", 2_000_000),
+            ("fake-ynab-rainy", "Rainy Day Fund", 5_000_000),
+            ("fake-ynab-home", "Home deposit", 18_250_000)
+        ]
+
+        private func readBody(isEntries: Bool) -> String {
+            lock.withLock {
+                guard isEntries else {
+                    let accounts = Self.accounts.map { account in
+                        let moved = saved.reduce(0) { total, entry in
+                            if account.id == "fixture-account" { return total + entry.amount }
+                            return entry.account == account.id ? total - entry.amount : total
+                        }
+                        return #"{"id":"\#(account.id)","name":"\#(account.name)","type":"savings","closed":false,"deleted":false,"balance":\#(account.balance + moved),"on_budget":true,"transfer_payee_id":"payee-\#(account.id)"}"#
+                    }
+                    return #"{"data":{"accounts":[\#(accounts.joined(separator: ","))]}}"#
+                }
+                var all = _entries
+                if !_posts.isEmpty { _readsAfterPost += 1 }
+                if !_posts.isEmpty, _hiddenReads > 0 {
+                    _hiddenReads -= 1
+                } else {
+                    all += saved.enumerated().map { index, entry in
+                        let account = entry.account.map { #""transfer_account_id":"\#($0)","# } ?? ""
+                        return #"{"id":"saved-\#(index)","date":"\#(entry.date)","amount":\#(entry.amount),"payee_name":"\#(entry.payee)",\#(account)"cleared":"cleared","deleted":false}"#
+                    }
+                }
+                return #"{"data":{"transactions":[\#(all.joined(separator: ","))]}}"#
+            }
+        }
 
         func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
             func answer(_ status: Int, _ body: String) -> (Data, HTTPURLResponse) {
@@ -490,13 +565,25 @@ struct SendCheckTests {
             }
             guard request.httpMethod == "POST" else {
                 if readFails { throw URLError(.networkConnectionLost) }
-                return answer(200, #"{"data":{"transactions":[\#(entries.joined(separator: ","))]}}"#)
+                if let readStatusAfterPost, !posts.isEmpty { return answer(readStatusAfterPost, "{}") }
+                return answer(200, readBody(isEntries: request.url?.path().hasSuffix("/transactions") == true))
             }
             let sent = try JSONDecoder().decode(YNABCreateRequest.self, from: request.httpBody ?? Data())
-            lock.withLock { _posts.append(sent) }
+            let created = sent.transactions.map { transaction in
+                (transaction, Self.accounts.first { "payee-\($0.id)" == transaction.payeeID }?.id)
+            }
+            lock.withLock {
+                _posts.append(sent)
+                for (index, (transaction, account)) in created.enumerated() where _saves(index) {
+                    saved.append((transaction.date.description, transaction.amount, transaction.payeeName ?? "Transfer", account))
+                }
+            }
             switch create {
             case .created:
-                let ids = sent.transactions.indices.map { #""new-\#($0)""# }.joined(separator: ",")
+                // YNAB lists a transfer's id twice.
+                let ids = created.enumerated().flatMap { index, entry in
+                    Array(repeating: #""new-\#(index)""#, count: entry.1 == nil ? 1 : 2)
+                }.joined(separator: ",")
                 return answer(201, #"{"data":{"transaction_ids":[\#(ids)]}}"#)
             case let .status(code): return answer(code, "{}")
             case let .failure(error): throw error
@@ -513,13 +600,17 @@ struct SendCheckTests {
     private var defaults: UserDefaults { UserDefaults(suiteName: suiteName)! }
 
     /// The shared-account fixture with four rows ticked and the review open.
-    private func reviewing(_ ynab: FakeYNAB) throws -> ReconcileViewModel {
+    private func reviewing(
+        _ ynab: FakeYNAB,
+        log: (any PushedLogStorage)? = nil
+    ) throws -> ReconcileViewModel {
         let model = ReconcileViewModel(
             defaults: defaults,
             credentials: PreviewCredentialStore(),
-            pushedLogStorage: MemoryPushedLogStorage(),
+            pushedLogStorage: log ?? MemoryPushedLogStorage(),
             transport: ynab,
-            confirmOwner: { true }
+            confirmOwner: { true },
+            pause: { _ in }
         )
         model.settings.sharedAccount = true
         model.settings.startDate = Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 1))!
@@ -533,6 +624,9 @@ struct SendCheckTests {
             YNABCategory(id: "fake-groceries", name: "Groceries"),
             for: try addRow("fake-greengrocer", in: model)
         )
+        for id in ["fake-holiday-out", "fake-rainy-in"] {
+            model.toggleSelection(for: try addRow(id, in: model))
+        }
         model.prepareReview()
         #expect(model.review?.rows.count == 4)
         return model
@@ -568,8 +662,6 @@ struct SendCheckTests {
         #expect(after.removed.map(\.row.payee) == ["Greengrocer"])
         #expect(after.removed.map(\.reason) == [.alreadyInYNAB])
         #expect(after.rows.count == 3)
-        #expect(before.outstandingAfterCents == -10_000)
-        #expect(after.outstandingAfterCents == -10_000)
 
         await model.confirmSend()
 
@@ -638,6 +730,7 @@ struct SendCheckTests {
             await model.confirmSend()
             #expect(ynab.posts.count == 1)
             #expect(model.sendResultMessage == ReconcileViewModel.nothingSentMessage)
+            #expect(ynab.readsAfterPost == 0)
             #expect(model.pushedLog.isEmpty)
         }
     }
@@ -651,18 +744,180 @@ struct SendCheckTests {
             .body("not json"),
             .body(#"{"data":{"transaction_ids":["only-one"]}}"#)
         ] {
-            let ynab = FakeYNAB(create: answer)
+            // YNAB can't be read afterwards, or shows nothing, or shows some of them.
+            let unreadable = FakeYNAB(create: answer)
+            unreadable.readStatusAfterPost = 404
+            var model = try reviewing(unreadable)
+            await model.confirmSend()
+            #expect(unreadable.posts.count == 1)
+            #expect(model.sendResultMessage == ReconcileViewModel.maybeSentMessage)
+            #expect(model.pushedLog.isEmpty)
+            #expect(model.review?.rows.count == 4)
+
+            let empty = FakeYNAB(create: answer)
+            empty.saves = { _ in false }
+            model = try reviewing(empty)
+            await model.confirmSend()
+            #expect(empty.posts.count == 1)
+            #expect(empty.readsAfterPost == 2)
+            #expect(model.sendResultMessage == ReconcileViewModel.notInYNABYetMessage)
+            #expect(model.pushedLog.isEmpty)
+            #expect(model.review?.rows.count == 4)
+            // The next check fails: the first send is still in doubt.
+            empty.readFails = true
+            await model.confirmSend()
+            #expect(model.sendResultMessage == ReconcileViewModel.maybeSentMessage)
+
+            let some = FakeYNAB(create: answer)
+            some.saves = { $0 == 0 }
+            model = try reviewing(some)
+            await model.confirmSend()
+            #expect(some.posts.count == 1)
+            #expect(model.sendResultMessage == nil)
+            #expect(model.pushedLog.isEmpty)
+            let review = try #require(model.review)
+            #expect(review.rows.count == 3)
+            #expect(review.removed.map(\.reason) == [.alreadyInYNAB])
+            #expect(!review.noticeText.localizedCaseInsensitiveContains("nothing"))
+        }
+    }
+
+    @Test func anUnclearAnswerCountsAsSentWhenEverythingArrived() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        for hiddenReads in [0, 1] {
+            let ynab = FakeYNAB(create: .status(500))
+            ynab.hiddenReads = hiddenReads
             let model = try reviewing(ynab)
             await model.confirmSend()
             #expect(ynab.posts.count == 1)
-            #expect(model.sendResultMessage == ReconcileViewModel.maybeSentMessage)
-            #expect(model.pushedLog.isEmpty)
+            #expect(ynab.readsAfterPost == hiddenReads + 1)
+            #expect(model.review == nil)
+            #expect(model.sendResultMessage == nil)
+            #expect(model.pushedLog.count == 4)
+            #expect(rows(.sent, in: model).isEmpty)
+            #expect(model.completedSendCount == 1)
         }
+    }
+
+    @Test func afterASomeArrivedAnswerOnlyTheRestIsSent() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB(create: .status(500))
+        ynab.saves = { $0 == 0 }
+        let model = try reviewing(ynab)
+        await model.confirmSend()
+        let rest = try #require(model.review?.prepared.request)
+        ynab.create = .created
+        ynab.saves = { _ in true }
+
+        await model.confirmSend()
+
+        #expect(ynab.posts.count == 2)
+        #expect(ynab.posts.last == rest)
+        #expect(rest.transactions.count == 3)
+        #expect(model.review == nil)
+    }
+
+    @Test func aSendThatLeavesEntriesShowsTheNewBalancesAndRows() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB()
+        let model = try reviewing(ynab)
+        for id in ["fake-alex-in", "fake-holiday-out", "fake-rainy-in"] {
+            model.toggleSelection(for: try addRow(id, in: model))
+        }
+        model.prepareReview()
+        let refreshed = model.lastRefreshDate
+
+        await model.confirmSend()
+
+        #expect(model.review == nil)
+        #expect(model.completedSendCount == 1)
+        #expect(model.accountBalances == AccountBalances(upCents: 294_055, ynabCents: 139_055))
+        #expect(rows(.add, in: model).map(\.id).sorted() == ["fake-alex-in", "fake-car-out", "fake-holiday-out", "fake-rainy-in"])
+        #expect(rows(.sent, in: model).isEmpty)
+        #expect(model.pushedLog.keys.sorted() == ["fake-greengrocer"])
+        #expect(model.lastRefreshDate == refreshed)
+        #expect(!model.hasNoDiscrepancies)
+    }
+
+    @Test func aClearSuccessInstallsTheSaverBalancesToo() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = try reviewing(FakeYNAB())
+        await model.confirmSend()
+        let holiday = try #require(model.saverBalances.first { $0.name == "Holiday" })
+        #expect(holiday.balances == AccountBalances(upCents: 230_000, ynabCents: 230_000))
+        #expect(holiday.status == .matches)
+        #expect(rows(.add, in: model).map(\.id) == ["fake-car-out"])
+    }
+
+    @Test func aClearSuccessWaitsOnceForWhatIsNotThereYet() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let late = FakeYNAB()
+        late.hiddenReads = 1
+        var model = try reviewing(late)
+        await model.confirmSend()
+        #expect(late.posts.count == 1)
+        #expect(late.readsAfterPost == 2)
+        #expect(model.review == nil)
+        #expect(rows(.sent, in: model).isEmpty)
+
+        // One entry never shows: what arrived is installed and the rest is under "Sent".
+        let partial = FakeYNAB()
+        partial.saves = { $0 != 0 }
+        model = try reviewing(partial)
+        let missing = try #require(model.review?.entries.first?.id)
+        await model.confirmSend()
+        #expect(partial.posts.count == 1)
+        #expect(partial.readsAfterPost == 2)
+        #expect(model.review == nil)
+        #expect(model.pushedLog.count == 4)
+        #expect(rows(.sent, in: model).map(\.id) == [missing])
+    }
+
+    /// The log a clear success is written to, and what YNAB had been asked by then.
+    nonisolated private final class RecordingLog: PushedLogStorage, @unchecked Sendable {
+        let ynab: FakeYNAB
+        private let lock = NSLock()
+        private var _readsWhenSaved: [Int] = []
+        init(ynab: FakeYNAB) { self.ynab = ynab }
+        var readsWhenSaved: [Int] { lock.withLock { _readsWhenSaved } }
+        func load() throws -> [String: Date] { [:] }
+        func save(_ entries: [String: Date]) throws {
+            let reads = ynab.readsAfterPost
+            lock.withLock { _readsWhenSaved.append(reads) }
+        }
+    }
+
+    @Test(arguments: [401, 404])
+    func aFailedReadNeverHidesAClearSuccess(status: Int) async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB()
+        ynab.readStatusAfterPost = status
+        let model = try reviewing(ynab)
+        await model.confirmSend()
+        #expect(ynab.posts.count == 1)
+        #expect(model.review == nil)
+        #expect(model.sendResultMessage == nil)
+        #expect(model.statusMessage == nil)
+        #expect(!model.showsYNABSignInPrompt)
+        #expect(model.pushedLog.count == 4)
+        #expect(rows(.sent, in: model).count == 4)
+        #expect(model.completedSendCount == 1)
+    }
+
+    @Test func theLogIsSavedBeforeReadingAgain() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB()
+        let log = RecordingLog(ynab: ynab)
+        let model = try reviewing(ynab, log: log)
+        await model.confirmSend()
+        #expect(log.readsWhenSaved == [0])
+        #expect(ynab.readsAfterPost == 1)
     }
 
     @Test func afterATimeoutThatYNABSavedNothingIsSentTwice() async throws {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let ynab = FakeYNAB(create: .failure(NetworkError.timedOut))
+        ynab.saves = { _ in false }
         let model = try reviewing(ynab)
         await model.confirmSend()
         ynab.entries = [
@@ -683,5 +938,6 @@ struct SendCheckTests {
         #expect(ynab.posts.count == 1)
         #expect(model.review?.rows.isEmpty == true)
         #expect(model.review?.removed.count == 4)
+        #expect(model.review?.noticeText.contains("Nothing") == false)
     }
 }

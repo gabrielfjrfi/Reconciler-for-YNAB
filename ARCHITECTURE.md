@@ -61,6 +61,7 @@ YNAB Reconciler/ (app, SwiftUI)
   OpeningView         the greeting shown before the first refresh
   RowDetailView, SplitPickerView   one row; the ranked shortlist
   SaverLinks, SaverLinksView       which YNAB account holds each Up Saver
+  CoveredPurchases    pairs a purchase with the "Cover from" transfer that paid for it
   SaverBalances       each Saver's balance in Up beside its YNAB account
   ReviewSheet         confirm before sending (Face ID / passcode)
   SetupView           guided setup: Up token, YNAB sign-in, plan and accounts
@@ -93,7 +94,7 @@ tests. Keep it free of everything else so those tests stay fast and total.
 Re-running the reconciler on every pick change is simpler than mutating the
 result in place, and cheap at this scale.
 
-The Saver rows in the balances card compare balances from the two account lists. They are
+The "Savers" section under the balances card compares balances from the two account lists. They are
 separate from the engine: they never affect the balance identity, the totals or
 what can be sent.
 
@@ -138,14 +139,29 @@ that it can be argued with.
 ## Sending
 
 Tick rows to include them, then review before sending. The review sheet shows
-date, payee, category and amount per row, plus **the total the YNAB balance
-will move by** and **what is still outstanding afterwards** — both of which
-must stay visible while the list scrolls.
+date, payee, category and amount per row, plus **what each YNAB account will
+move by**: the everyday account, then the Savers. These amounts stay in the card
+with the Send button while the list scrolls, unless they would take about half
+the screen; then they end the list.
 
 A row cannot be sent without a category: a category has to resolve to a real
 id, so typing alone is not a choice. The exception is a transfer to or from a
-linked Saver: it has no category, so it is ticked the first time it appears. A payee, by contrast, is free text — the
+linked Saver, which has no category. Nothing is ticked automatically: the person
+ticks a transfer like any other row. A payee, by contrast, is free text — the
 suggestion list is a convenience, not a constraint.
+
+**A purchase covered from a Saver is one row.** Up has no field that links the
+two, so `CoveredPurchases` pairs an unsent "Cover from …" transfer with an
+unsent purchase of exactly the opposite amount made at or before it, closest in
+time first. The pair has one row, one tick and one line in the review, and
+counts as one transaction. The engine doesn't know about it: the request still
+holds two entries, so a wrong pairing can't change what YNAB gets.
+
+**After a send the app reads YNAB again** (entries and account balances, not
+Up), reconciles against them and returns to the top of the main screen with the
+new results. `lastRefreshDate` doesn't change, because Up wasn't read. If an
+entry isn't there yet it reads once more after 3 seconds; what is still missing
+shows under "Sent".
 
 ### Duplicate protection
 
@@ -162,11 +178,16 @@ one without the rows that are already there, and the person confirms again. The
 app sends exactly what was shown, or nothing. Two people sending within the
 same second or two can still create a duplicate.
 
-After a timeout, a lost connection, a 5xx or an unreadable answer, the app says
-that YNAB may have received the transactions, and logs nothing.
+After a timeout, a lost connection, a 5xx or an unreadable answer, the app reads
+YNAB again to find out what happened. If everything arrived, it counts as sent.
+If some did, the review stays without those rows. If nothing did, or YNAB can't
+be read, the app says so, logs nothing, and never says that nothing was sent. It
+never repeats a create by itself. After a clear success, the log is saved before
+YNAB is read again.
 
 **A share logs two ids** — the purchase and the repayment — or the repayment
-could be sent again on its own afterwards.
+could be sent again on its own afterwards. **A covered purchase logs two ids**
+as well, the purchase's and the cover's.
 
 Only rows that can be sent (**Enter in YNAB**, **Enter your half**) are locked
 by the log. A correction on a purchase the app sent carries the same Up id, but

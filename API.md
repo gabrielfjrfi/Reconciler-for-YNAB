@@ -127,6 +127,7 @@ hand-entered account, but worth knowing.
     "payee_id": "...", "payee_name": "Payee 07",
     "category_id": "...", "category_name": "Category 03",
     "transfer_account_id": null,
+    "transfer_transaction_id": null,           // a transfer's entry in the other account
     "deleted": false,
     "subtransactions": []
   }], "server_knowledge": 1926 } }
@@ -192,7 +193,9 @@ creates one. Prefer the array — it is a single call against a tight rate limit
 
 **A transfer** is created with `payee_id` set to the other account's
 `transfer_payee_id`, and without `payee_name` or `category_id`. Send one side
-only; YNAB creates the other.
+only; YNAB creates the other, **always as uncleared**, whatever `cleared` was
+sent. The answer's `data.transactions[].transfer_transaction_id` is that other
+entry's id.
 
 **A create is never repeated after a 5xx or a lost connection**, because YNAB
 may already have saved it. The app reads the account's transactions again
@@ -221,6 +224,22 @@ id twice, and a purchase plus a transfer gives three ids, two of them different
 (measured 2026-12-29). To check that everything was created, count the
 different ids, not the length of the list.
 
+### Clearing the other side of a transfer
+
+```
+PATCH /plans/{planId}/transactions
+```
+
+```jsonc
+{ "transactions": [ { "id": "...", "cleared": "cleared" } ] }
+```
+
+The only change the app makes to an existing entry, and only to the other side
+of a transfer it has just sent as cleared, if the person agreed. Fields left out
+stay as they are: tried on 2026-12-29 on four transfers, where the side sent,
+the amounts and both balances didn't change. Setting the same value twice is
+harmless, so a 5xx is retried like a read.
+
 ### Other useful endpoints
 
 | endpoint | use |
@@ -229,7 +248,7 @@ different ids, not the length of the list.
 | `GET /plans` | list plans, to pick `planId` during setup |
 | `GET /plans/{id}/accounts` | list accounts, to pick `accountId` |
 | `PUT /plans/{id}/transactions/{txId}` | update one — for amount corrections |
-| `PATCH /plans/{id}/transactions` | update many |
+| `PATCH /plans/{id}/transactions` | update many; see above for the one use |
 
 ---
 
@@ -240,7 +259,7 @@ different ids, not the length of the list.
 | 401, 403 | token invalid or revoked | send the user to settings; do not retry |
 | 404 | wrong plan or account id | on `/plans/`, retry once against `/budgets/` |
 | 429 | rate limited | honour `Retry-After`; otherwise exponential backoff |
-| 5xx | transient | reads: retry with backoff, up to 5 attempts. Creates: never repeat |
+| 5xx | transient | reads: retry with backoff, up to 5 attempts. Creates: never repeat. Clearing: like reads |
 
 A 4xx other than 429 will not fix itself — fail loudly rather than retrying.
 

@@ -171,6 +171,19 @@ new results. `lastRefreshDate` doesn't change, because Up wasn't read. If an
 entry isn't there yet it reads once more after 3 seconds; what is still missing
 shows under "Sent".
 
+**The Saver side of a transfer** is created by YNAB, always uncleared. If the
+person agreed, the app sets it to cleared right after a send, once the log is
+saved: only for transfers this app has just sent, only when the side sent was
+cleared, and nothing but `cleared`. The ids come from the answer to the create,
+or after an unclear answer from the entries that have arrived (below), also when
+the check before the next Send finds them. A refresh never changes YNAB, so a
+transfer that only a refresh finds keeps its Saver side uncleared. A failure
+here is never a failed send: the review closes and the main screen says to clear
+it in YNAB. The first Send with such a transfer asks, before Face ID. The answer
+is `clearSaverSide` in the settings (missing: not asked yet) and can be changed
+in Advanced. When it is no, the review says that the Saver side will stay
+uncleared.
+
 ### Duplicate protection
 
 Since `import_id` is omitted (see API.md), YNAB doesn't prevent duplicates.

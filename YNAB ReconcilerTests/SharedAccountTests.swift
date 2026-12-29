@@ -485,6 +485,10 @@ struct SendCheckTests {
         private var _create: Answer
         private var _readFails = false
         private var _posts: [YNABCreateRequest] = []
+        private var _patches: [Data] = []
+        private var _patchStatus = 200
+        private var _namesSaverSides = true
+        private var _log: [String] = []
         private var _saves: (Int) -> Bool = { _ in true }
         private var _hiddenReads = 0
         private var _readStatusAfterPost: Int?
@@ -509,6 +513,29 @@ struct SendCheckTests {
             set { lock.withLock { _readFails = newValue } }
         }
         var posts: [YNABCreateRequest] { lock.withLock { _posts } }
+        /// The method of every request that changes YNAB, and "GET" for each read, in order.
+        var methods: [String] { lock.withLock { _log } }
+        /// The ids each PATCH asked to clear.
+        var clearedIDs: [[String]] {
+            get throws {
+                try lock.withLock { _patches }.map { body in
+                    let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: [[String: String]]])
+                    let entries = try #require(json["transactions"])
+                    #expect(json.count == 1)
+                    #expect(entries.allSatisfy { $0.keys.sorted() == ["cleared", "id"] && $0["cleared"] == "cleared" })
+                    return entries.compactMap { $0["id"] }
+                }
+            }
+        }
+        var patchStatus: Int {
+            get { lock.withLock { _patchStatus } }
+            set { lock.withLock { _patchStatus = newValue } }
+        }
+        /// False to leave `transfer_transaction_id` out of every answer.
+        var namesSaverSides: Bool {
+            get { lock.withLock { _namesSaverSides } }
+            set { lock.withLock { _namesSaverSides = newValue } }
+        }
         /// Which entries of a create YNAB keeps, by position.
         var saves: (Int) -> Bool {
             get { lock.withLock { _saves } }
@@ -551,7 +578,8 @@ struct SendCheckTests {
                     _hiddenReads -= 1
                 } else {
                     all += saved.enumerated().map { index, entry in
-                        let account = entry.account.map { #""transfer_account_id":"\#($0)","# } ?? ""
+                        let side = _namesSaverSides ? #""transfer_transaction_id":"side-\#(index)","# : ""
+                        let account = entry.account.map { #""transfer_account_id":"\#($0)",\#(side)"# } ?? ""
                         let category = entry.category.map { #""category_id":"\#($0)","# } ?? ""
                         return #"{"id":"saved-\#(index)","date":"\#(entry.date)","amount":\#(entry.amount),"payee_name":"\#(entry.payee)",\#(category)\#(account)"cleared":"cleared","deleted":false}"#
                     }
@@ -581,6 +609,11 @@ struct SendCheckTests {
             func answer(_ status: Int, _ body: String) -> (Data, HTTPURLResponse) {
                 (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
             }
+            lock.withLock { _log.append(request.httpMethod ?? "GET") }
+            if request.httpMethod == "PATCH" {
+                lock.withLock { _patches.append(request.httpBody ?? Data()) }
+                return answer(patchStatus, "{}")
+            }
             guard request.httpMethod == "POST" else {
                 if readFails { throw URLError(.networkConnectionLost) }
                 if let readStatusAfterPost, !posts.isEmpty { return answer(readStatusAfterPost, "{}") }
@@ -591,11 +624,13 @@ struct SendCheckTests {
             let created = sent.transactions.map { transaction in
                 (transaction, Self.accounts.first { "payee-\($0.id)" == transaction.payeeID }?.id)
             }
-            lock.withLock {
+            let firstIndex = lock.withLock {
                 _posts.append(sent)
+                let firstIndex = saved.count
                 for (index, (transaction, account)) in created.enumerated() where _saves(index) {
                     saved.append((transaction.date.description, transaction.amount, transaction.payeeName ?? "Transfer", transaction.categoryID, account))
                 }
+                return firstIndex
             }
             switch create {
             case .created:
@@ -603,7 +638,11 @@ struct SendCheckTests {
                 let ids = created.enumerated().flatMap { index, entry in
                     Array(repeating: #""new-\#(index)""#, count: entry.1 == nil ? 1 : 2)
                 }.joined(separator: ",")
-                return answer(201, #"{"data":{"transaction_ids":[\#(ids)]}}"#)
+                let details = created.enumerated().map { index, entry in
+                    let side = entry.1 != nil && namesSaverSides ? #""side-\#(firstIndex + index)""# : "null"
+                    return #"{"id":"new-\#(index)","account_id":"\#(entry.0.accountID)","cleared":"\#(entry.0.cleared)","transfer_transaction_id":\#(side)}"#
+                }.joined(separator: ",")
+                return answer(201, #"{"data":{"transaction_ids":[\#(ids)],"transactions":[\#(details)]}}"#)
             case let .status(code): return answer(code, "{}")
             case let .failure(error): throw error
             case let .body(text): return answer(201, text)
@@ -621,7 +660,8 @@ struct SendCheckTests {
     /// The shared-account fixture with four rows ticked and the review open.
     private func reviewing(
         _ ynab: FakeYNAB,
-        log: (any PushedLogStorage)? = nil
+        log: (any PushedLogStorage)? = nil,
+        clearSaverSide: Bool? = false
     ) throws -> ReconcileViewModel {
         let model = ReconcileViewModel(
             defaults: defaults,
@@ -631,6 +671,7 @@ struct SendCheckTests {
             confirmOwner: { true },
             pause: { _ in }
         )
+        model.settings.clearSaverSide = clearSaverSide
         model.settings.sharedAccount = true
         model.settings.startDate = Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 1))!
         model.installSharedAccount()
@@ -960,6 +1001,232 @@ struct SendCheckTests {
         #expect(model.review?.noticeText.contains("Nothing") == false)
     }
 
+    // MARK: The Saver side of a transfer (plan 032)
+
+    /// The Saver sides of the two transfers in `reviewing`, by their place in the request.
+    private func saverSides(in ynab: FakeYNAB) throws -> [String] {
+        try #require(ynab.posts.first).transactions.enumerated()
+            .filter { $0.element.payeeID != nil }
+            .map { "side-\($0.offset)" }
+    }
+
+    @Test func aClearSuccessClearsOnlyTheSaverSidesJustMade() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB()
+        let model = try reviewing(ynab, clearSaverSide: true)
+        await model.confirmSend()
+        #expect(ynab.posts.count == 1)
+        let sides = try saverSides(in: ynab)
+        #expect(sides.count == 2)
+        #expect(try ynab.clearedIDs == [sides])
+        // After the create, before YNAB is read again.
+        #expect(ynab.methods.prefix(4) == ["GET", "POST", "PATCH", "GET"])
+        #expect(model.review == nil)
+        #expect(model.statusMessage == nil)
+        #expect(model.pushedLog.count == 4)
+    }
+
+    @Test func theLogIsSavedBeforeClearing() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB()
+        let log = MethodsLog(ynab: ynab)
+        let model = try reviewing(ynab, log: log, clearSaverSide: true)
+        await model.confirmSend()
+        #expect(log.methodsWhenSaved == [["GET", "POST"]])
+        #expect(try ynab.clearedIDs.count == 1)
+    }
+
+    nonisolated private final class MethodsLog: PushedLogStorage, @unchecked Sendable {
+        let ynab: FakeYNAB
+        private let lock = NSLock()
+        private var _methodsWhenSaved: [[String]] = []
+        init(ynab: FakeYNAB) { self.ynab = ynab }
+        var methodsWhenSaved: [[String]] { lock.withLock { _methodsWhenSaved } }
+        func load() throws -> [String: Date] { [:] }
+        func save(_ entries: [String: Date]) throws {
+            let methods = ynab.methods
+            lock.withLock { _methodsWhenSaved.append(methods) }
+        }
+    }
+
+    @Test func leavingThemUnclearedSendsNoPatch() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB()
+        let model = try reviewing(ynab, clearSaverSide: false)
+        await model.confirmSend()
+        #expect(ynab.posts.count == 1)
+        #expect(!ynab.methods.contains("PATCH"))
+        #expect(model.review == nil)
+    }
+
+    @Test func aPurchaseNeitherAsksNorClears() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        for answer in [nil, true] as [Bool?] {
+            let ynab = FakeYNAB()
+            let model = try reviewingCafes(ynab: ynab)
+            model.settings.clearSaverSide = answer
+            await model.confirmSend()
+            #expect(!model.isAskingAboutSaverSide)
+            #expect(ynab.posts.count == 1)
+            #expect(!ynab.methods.contains("PATCH"))
+        }
+    }
+
+    /// Replaces the fixture's Up transactions by one pending transfer to Holiday.
+    private func reviewingPendingTransfer(_ ynab: FakeYNAB, clearSaverSide: Bool?) throws -> ReconcileViewModel {
+        let model = try reviewing(ynab, clearSaverSide: clearSaverSide)
+        model.review = nil
+        model.settings.heldStatus = "uncleared"
+        let upJSON = #"{"data":[{"id":"pending","attributes":{"status":"HELD","description":"Transfer to Holiday","rawText":null,"createdAt":"2027-01-05T12:00:00+11:00","amount":{"valueInBaseUnits":-30000}},"relationships":{"transferAccount":{"data":{"id":"fake-saver-holiday"}}}}]}"#
+        model.installFixture(
+            up: try JSONDecoder().decode(UpResponse.self, from: Data(upJSON.utf8)).data,
+            ynab: [],
+            categories: model.categories,
+            payees: [],
+            partnerHandles: "",
+            upAccounts: model.upAccounts,
+            ynabAccounts: model.ynabAccounts
+        )
+        model.settings.heldStatus = "uncleared"
+        model.setSaverLinks(model.saverLinks)
+        model.toggleSelection(for: try addRow("pending", in: model))
+        model.prepareReview()
+        #expect(model.review?.prepared.request.transactions.map(\.cleared) == ["uncleared"])
+        return model
+    }
+
+    @Test func aTransferSentAsUnclearedStaysSoOnBothSides() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        for answer in [nil, true, false] as [Bool?] {
+            let ynab = FakeYNAB()
+            let model = try reviewingPendingTransfer(ynab, clearSaverSide: answer)
+            let review = try #require(model.review)
+            #expect(!model.leavesSaverSideUncleared(review))
+            await model.confirmSend()
+            #expect(!model.isAskingAboutSaverSide)
+            #expect(ynab.posts.count == 1)
+            #expect(!ynab.methods.contains("PATCH"))
+        }
+    }
+
+    /// A 5xx ends the same way, but only after the pauses between its retries.
+    @Test(arguments: [400, 401, 404])
+    func aFailedClearIsStillASuccessfulSend(status: Int) async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB()
+        ynab.patchStatus = status
+        let model = try reviewing(ynab, clearSaverSide: true)
+        await model.confirmSend()
+        #expect(ynab.posts.count == 1)
+        #expect(ynab.methods.contains("PATCH"))
+        #expect(model.review == nil)
+        #expect(model.sendResultMessage == nil)
+        #expect(model.statusMessage == ReconcileViewModel.saverSideNotClearedMessage)
+        #expect(!model.showsYNABSignInPrompt)
+        #expect(model.pushedLog.count == 4)
+        #expect(model.completedSendCount == 1)
+    }
+
+    @Test func aSaverSideThatIsNotNamedIsReported() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB()
+        ynab.namesSaverSides = false
+        let model = try reviewing(ynab, clearSaverSide: true)
+        await model.confirmSend()
+        #expect(ynab.posts.count == 1)
+        #expect(!ynab.methods.contains("PATCH"))
+        #expect(model.review == nil)
+        #expect(model.statusMessage == ReconcileViewModel.saverSideNotClearedMessage)
+    }
+
+    @Test(arguments: [0, 1])
+    func anUnclearSendThatArrivedIsClearedToo(hiddenReads: Int) async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB(create: .status(500))
+        ynab.hiddenReads = hiddenReads
+        let model = try reviewing(ynab, clearSaverSide: true)
+        await model.confirmSend()
+        #expect(ynab.posts.count == 1)
+        #expect(try ynab.clearedIDs.map { $0.sorted() } == [try saverSides(in: ynab)])
+        #expect(model.review == nil)
+        #expect(model.statusMessage == nil)
+    }
+
+    @Test func aLateTransferIsClearedByTheNextSend() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB(create: .status(500))
+        ynab.hiddenReads = 2
+        let model = try reviewing(ynab, clearSaverSide: true)
+        await model.confirmSend()
+        #expect(!ynab.methods.contains("PATCH"))
+
+        await model.confirmSend()
+
+        #expect(ynab.posts.count == 1)
+        #expect(try ynab.clearedIDs.map { $0.sorted() } == [try saverSides(in: ynab)])
+        #expect(model.review?.rows.isEmpty == true)
+        #expect(model.pushedLog.count == 4)
+    }
+
+    @Test func aRefreshThatFindsALateTransferOnlyReads() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB(create: .status(500))
+        ynab.hiddenReads = 2
+        let model = try reviewing(ynab, clearSaverSide: true)
+        model.upToken = "up-placeholder"
+        await model.confirmSend()
+        #expect(model.pushedLog.isEmpty)
+        model.review = nil
+
+        await model.refresh()
+
+        #expect(model.lastRefreshDate != nil)
+        #expect(model.pushedLog.count == 4)
+        #expect(ynab.posts.count == 1)
+        #expect(!ynab.methods.contains("PATCH"))
+    }
+
+    @Test(arguments: [true, false])
+    func theFirstSendAsksOnceAndKeepsTheAnswer(clear: Bool) async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB()
+        let model = try reviewing(ynab, clearSaverSide: nil)
+        let review = try #require(model.review)
+        #expect(!model.leavesSaverSideUncleared(review))
+
+        await model.confirmSend()
+        #expect(model.isAskingAboutSaverSide)
+        #expect(ynab.methods.isEmpty)
+        #expect(!model.isSending)
+        #expect(model.review == review)
+
+        model.answerSaverSideQuestion(clear: clear)
+        #expect(!model.isAskingAboutSaverSide)
+        #expect(model.leavesSaverSideUncleared(review) == !clear)
+        await model.confirmSend()
+        #expect(!model.isAskingAboutSaverSide)
+        #expect(ynab.posts.count == 1)
+        #expect(ynab.methods.contains("PATCH") == clear)
+        #expect(model.review == nil)
+
+        let next = ReconcileViewModel(
+            defaults: defaults,
+            credentials: PreviewCredentialStore(),
+            pushedLogStorage: MemoryPushedLogStorage()
+        )
+        #expect(next.settings.clearSaverSide == clear)
+    }
+
+    @Test func aDryRunNeverAsks() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ynab = FakeYNAB()
+        let model = try reviewing(ynab, clearSaverSide: nil)
+        model.settings.dryRun = true
+        await model.confirmSend()
+        #expect(!model.isAskingAboutSaverSide)
+        #expect(ynab.methods.isEmpty)
+    }
+
     // MARK: Equal purchases on one day (plan 030)
 
     /// An Up purchase of -$5.00 at Corner Cafe.
@@ -1232,10 +1499,10 @@ struct UnresolvedSendTests {
 
     @Test func anEqualPayeeGoesFirst() throws {
         var send = send(try entry("cafe", payee: "Cafe"), try entry("bakery", payee: "Bakery"))
-        #expect(send.takeArrivals(in: [try found("y1", payee: "Bakery")]) == ["bakery"])
+        #expect(send.takeArrivals(in: [try found("y1", payee: "Bakery")]).upIDs == ["bakery"])
         // The same entry isn't counted again; a renamed payee still counts.
-        #expect(send.takeArrivals(in: [try found("y1", payee: "Bakery")]).isEmpty)
-        #expect(send.takeArrivals(in: [try found("y2", payee: "Renamed")]) == ["cafe"])
+        #expect(send.takeArrivals(in: [try found("y1", payee: "Bakery")]).upIDs.isEmpty)
+        #expect(send.takeArrivals(in: [try found("y2", payee: "Renamed")]).upIDs == ["cafe"])
         #expect(send.entries.isEmpty)
     }
 
@@ -1247,14 +1514,14 @@ struct UnresolvedSendTests {
             try found("amount", amount: -5_010),
             try found("category", #""category_id":"rent""#),
             try found("none", #""category_id":null"#)
-        ]).isEmpty)
+        ]).upIDs.isEmpty)
         #expect(send.entries.count == 1)
     }
 
     @Test func aRepeatedAttemptKeepsWhatWasThereBeforeTheFirst() throws {
         var send = send(try entry("cafe", payee: "Cafe"), try entry("cafe", payee: "Cafe", known: ["y1"]))
         #expect(send.entries.count == 1)
-        #expect(send.takeArrivals(in: [try found("y1")]) == ["cafe"])
+        #expect(send.takeArrivals(in: [try found("y1")]).upIDs == ["cafe"])
     }
 
     @Test func aTransferNeedsTheSameAccount() throws {
@@ -1274,7 +1541,7 @@ struct UnresolvedSendTests {
         #expect(send.takeArrivals(in: [
             try found("other", #""transfer_account_id":"rainy""#),
             try found("spending", #""transfer_account_id":null"#)
-        ]).isEmpty)
-        #expect(send.takeArrivals(in: [try found("y1", #""transfer_account_id":"holiday""#)]) == ["move"])
+        ]).upIDs.isEmpty)
+        #expect(send.takeArrivals(in: [try found("y1", #""transfer_account_id":"holiday""#)]).upIDs == ["move"])
     }
 }

@@ -319,7 +319,7 @@ struct CategoryPickerView: View {
                 if !suggestions.isEmpty {
                     Section {
                         ForEach(suggestions, id: \.id) { category in
-                            categoryButton(category)
+                            categoryButton(category, isSuggestion: true)
                         }
                     } header: {
                         Text("Suggested")
@@ -366,14 +366,18 @@ struct CategoryPickerView: View {
         return category
     }
 
-    private func categoryButton(_ category: YNABCategory) -> some View {
+    private func categoryButton(_ category: YNABCategory, isSuggestion: Bool = false) -> some View {
         let isSelected = model.selectedCategory(for: row)?.id == category.id
         return Button {
             model.setCategory(category, for: row)
             dismiss()
         } label: {
             HStack {
-                Text(category.name)
+                if isSuggestion {
+                    SuggestedCategoryLabel(name: category.name)
+                } else {
+                    Text(category.name)
+                }
                 Spacer()
                 if isSelected {
                     Image(systemName: "checkmark")
@@ -382,7 +386,7 @@ struct CategoryPickerView: View {
             }
         }
         .foregroundStyle(.primary)
-        .accessibilityLabel(category.name)
+        .accessibilityLabel(isSuggestion ? "Suggested category: \(category.name)" : category.name)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 

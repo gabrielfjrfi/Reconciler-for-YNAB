@@ -186,6 +186,8 @@ public struct YNABTransaction: Decodable, Identifiable, Equatable, Sendable {
     public let cleared: String
     public let deleted: Bool
     public let transferAccountID: String?
+    /// For a transfer, the entry YNAB keeps in the other account. Matching ignores it.
+    public let transferTransactionID: String?
     public let subtransactions: [Subtransaction]
 
     public var moneyConversion: ConversionResult {
@@ -202,6 +204,7 @@ public struct YNABTransaction: Decodable, Identifiable, Equatable, Sendable {
         case categoryID = "category_id"
         case categoryName = "category_name"
         case transferAccountID = "transfer_account_id"
+        case transferTransactionID = "transfer_transaction_id"
     }
 
     public struct Subtransaction: Decodable, Equatable, Sendable {}
@@ -217,6 +220,7 @@ public struct YNABTransaction: Decodable, Identifiable, Equatable, Sendable {
         cleared = try container.decodeIfPresent(String.self, forKey: .cleared) ?? ""
         deleted = try container.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
         transferAccountID = try container.decodeIfPresent(String.self, forKey: .transferAccountID)
+        transferTransactionID = try container.decodeIfPresent(String.self, forKey: .transferTransactionID)
         subtransactions = try container.decodeIfPresent([Subtransaction].self, forKey: .subtransactions) ?? []
     }
 }

@@ -322,9 +322,10 @@ struct YNABSignInTests {
         }
         func fetchCategories(planID: String) async throws -> YNABCategoryList { throw NotUsed() }
         func fetchPayees(planID: String) async throws -> [String] { throw NotUsed() }
-        func createTransactions(planID: String, request: YNABCreateRequest) async throws -> [String] {
+        func createTransactions(planID: String, request: YNABCreateRequest) async throws -> YNABCreateResult {
             throw NotUsed()
         }
+        func markCleared(planID: String, transactionIDs: [String]) async throws { throw NotUsed() }
     }
 
     private static let renewed = YNABTokens(
@@ -988,9 +989,10 @@ struct GuidedSetupTests {
         }
         func fetchCategories(planID: String) async throws -> YNABCategoryList { throw NotUsed() }
         func fetchPayees(planID: String) async throws -> [String] { throw NotUsed() }
-        func createTransactions(planID: String, request: YNABCreateRequest) async throws -> [String] {
+        func createTransactions(planID: String, request: YNABCreateRequest) async throws -> YNABCreateResult {
             throw NotUsed()
         }
+        func markCleared(planID: String, transactionIDs: [String]) async throws { throw NotUsed() }
     }
 
     private let suiteName = "GuidedSetupTests-\(UUID().uuidString)"

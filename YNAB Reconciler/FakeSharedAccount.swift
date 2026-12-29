@@ -15,13 +15,15 @@ extension ReconcileViewModel {
     /// skipped. With `twinPurchases` (`-FixtureTwinPurchases`), the only rows are two equal purchases
     /// of the same day, the second of which has the Up id that sorts first; Car and Face ID are as
     /// for `coveredPurchase`. With `sendUnclear` (`-FixtureSendUnclear`), YNAB saves the first send
-    /// but answers 500.
+    /// but answers 500. With `clearFails` (`-FixtureClearFails`), clearing the Saver side of a
+    /// transfer always answers 500.
     static func sharedAccountLaunch(
         linked: Bool = false,
         alreadyInYNAB: Bool = false,
         coveredPurchase: Bool = false,
         twinPurchases: Bool = false,
-        sendUnclear: Bool = false
+        sendUnclear: Bool = false,
+        clearFails: Bool = false
     ) -> ReconcileViewModel {
         let suiteName = "FixtureSharedAccount"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -35,7 +37,8 @@ extension ReconcileViewModel {
         let ynab = FakeSharedAccountYNAB(
             accounts: fakeYNABAccounts(coveredPurchase: coveredPurchase, twinPurchases: twinPurchases),
             alreadyInYNAB: alreadyInYNAB,
-            firstSendIsUnclear: sendUnclear
+            firstSendIsUnclear: sendUnclear,
+            clearFails: clearFails
         )
         let model = ReconcileViewModel(
             defaults: defaults,
@@ -57,6 +60,11 @@ extension ReconcileViewModel {
         model.settings.sharedAccount = linked
         model.settings.startDate = Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 1))!
         model.installSharedAccount(coveredPurchase: coveredPurchase, twinPurchases: twinPurchases)
+        // As setup would, so that saving the settings doesn't look like a change of plan.
+        let stored = AccountSettingsStore(defaults: defaults)
+        stored.ynabPlanID = model.settings.ynabPlanID
+        stored.ynabAccountID = model.settings.ynabAccountID
+        stored.upAccountID = model.settings.upAccountID
         if linked {
             var links: [String: SaverLink] = [
                 "fake-saver-holiday": .ynabAccount(id: "fake-ynab-holiday"),
@@ -66,6 +74,9 @@ extension ReconcileViewModel {
             ]
             if coveredPurchase || twinPurchases { links["fake-saver-car"] = .notInYNAB }
             model.setSaverLinks(links)
+        } else {
+            // An earlier linked launch in this process may have stored its links.
+            model.setSaverLinks([:])
         }
         return model
     }
@@ -199,18 +210,38 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
         let payee_name: String
         let category_id: String?
         let transfer_account_id: String?
+        let transfer_transaction_id: String?
         let cleared: String
         let deleted = false
+        let account_id = "fixture-account"
+    }
+
+    private struct CreatedJSON: Encodable {
+        let transaction_ids: [String]
+        let transactions: [EntryJSON]
+    }
+
+    private struct ClearJSON: Decodable {
+        struct Entry: Decodable {
+            let id: String
+            let cleared: String
+        }
+
+        let transactions: [Entry]
     }
 
     private let openingAccounts: [YNABAccountSummary]
     private let lock = NSLock()
     private var saved: [EntryJSON]
+    /// The Saver side of each transfer, by id, with its cleared status.
+    private var saverSides: [String: String] = [:]
     private var nextSendIsUnclear: Bool
+    private let clearFails: Bool
 
-    init(accounts: [YNABAccountSummary], alreadyInYNAB: Bool, firstSendIsUnclear: Bool) {
+    init(accounts: [YNABAccountSummary], alreadyInYNAB: Bool, firstSendIsUnclear: Bool, clearFails: Bool) {
         openingAccounts = accounts
         nextSendIsUnclear = firstSendIsUnclear
+        self.clearFails = clearFails
         saved = alreadyInYNAB ? [EntryJSON(
             id: "fake-ynab-greengrocer",
             date: "2027-01-04",
@@ -218,6 +249,7 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
             payee_name: "Greengrocer",
             category_id: "fake-groceries",
             transfer_account_id: nil,
+            transfer_transaction_id: nil,
             cleared: "cleared"
         )] : []
     }
@@ -258,9 +290,13 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
         let body: Data
         if request.httpMethod == "POST" {
             let sent = try JSONDecoder().decode(YNABCreateRequest.self, from: request.httpBody ?? Data())
-            let (ids, isUnclear) = save(sent.transactions)
+            let (created, isUnclear) = save(sent.transactions)
             status = isUnclear ? 500 : 201
-            body = try JSONEncoder().encode(["data": ["transaction_ids": ids]])
+            body = try JSONEncoder().encode(["data": created])
+        } else if request.httpMethod == "PATCH" {
+            let sent = try JSONDecoder().decode(ClearJSON.self, from: request.httpBody ?? Data())
+            status = clearFails ? 500 : markSaverSides(sent.transactions) ? 200 : 400
+            body = Data("{}".utf8)
         } else if request.url?.path().hasSuffix("/transactions") == true {
             body = try entriesBody()
         } else {
@@ -279,28 +315,46 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
         return (body, response)
     }
 
-    /// Returns `transaction_ids` as YNAB does, with a transfer's id twice.
-    private func save(_ transactions: [YNABCreateTransaction]) -> (ids: [String], isUnclear: Bool) {
+    /// Only the Saver side of a transfer can be changed here. False for any other id.
+    private func markSaverSides(_ entries: [ClearJSON.Entry]) -> Bool {
+        lock.withLock {
+            guard entries.allSatisfy({ saverSides[$0.id] != nil }) else { return false }
+            for entry in entries {
+                saverSides[entry.id] = entry.cleared
+            }
+            return true
+        }
+    }
+
+    /// Answers as YNAB does: a transfer's id is twice in `transaction_ids`, and its Saver side
+    /// starts uncleared whatever was sent.
+    private func save(_ transactions: [YNABCreateTransaction]) -> (created: CreatedJSON, isUnclear: Bool) {
         lock.withLock {
             var ids: [String] = []
+            var created: [EntryJSON] = []
             for transaction in transactions {
                 let id = "created-\(saved.count)"
                 let other = openingAccounts.first {
                     transaction.payeeID != nil && $0.transferPayeeID == transaction.payeeID
                 }
-                saved.append(EntryJSON(
+                let saverSideID = other.map { _ in "\(id)-saver-side" }
+                if let saverSideID { saverSides[saverSideID] = "uncleared" }
+                let entry = EntryJSON(
                     id: id,
                     date: transaction.date.description,
                     amount: transaction.amount,
                     payee_name: transaction.payeeName ?? "Transfer : \(other?.name ?? "")",
                     category_id: transaction.categoryID,
                     transfer_account_id: other?.id,
+                    transfer_transaction_id: saverSideID,
                     cleared: transaction.cleared
-                ))
+                )
+                saved.append(entry)
+                created.append(entry)
                 ids += other == nil ? [id] : [id, id]
             }
             defer { nextSendIsUnclear = false }
-            return (ids, nextSendIsUnclear)
+            return (CreatedJSON(transaction_ids: ids, transactions: created), nextSendIsUnclear)
         }
     }
 }

@@ -37,11 +37,47 @@ struct SettingsTests {
         settings.sharedAccount = true
         settings.heldStatus = "uncleared"
         settings.dryRun = true
+        settings.clearSaverSide = true
         #expect(settings.usesDefaultMatching)
         let before = settings
         settings.tolerance = 2
         settings.resetMatching()
         #expect(settings == before)
+    }
+
+    @Test func settingsFromThePreviousVersionHaveNotBeenAskedAboutTheSaverSide() {
+        let suiteName = "SettingsTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        // What the previous version saved, all at values that aren't the defaults.
+        defaults.set(true, forKey: "sharedAccount")
+        defaults.set(9, forKey: "reconcileTolerance")
+        defaults.set("uncleared", forKey: "heldStatus")
+        defaults.set(true, forKey: "dryRun")
+        func load() -> ReconcileViewModel {
+            ReconcileViewModel(
+                defaults: defaults,
+                credentials: PreviewCredentialStore(),
+                pushedLogStorage: MemoryPushedLogStorage()
+            )
+        }
+
+        let model = load()
+        #expect(model.settings.clearSaverSide == nil)
+        #expect(model.settings.sharedAccount)
+        #expect(model.settings.tolerance == 9)
+        #expect(model.settings.heldStatus == "uncleared")
+        #expect(model.settings.dryRun)
+
+        // Saving other settings isn't an answer; using the switch is.
+        #expect(model.saveSettings())
+        #expect(load().settings.clearSaverSide == nil)
+        model.settings.clearSaverSide = true
+        #expect(model.saveSettings())
+        #expect(load().settings.clearSaverSide == true)
+        model.settings.clearSaverSide = false
+        #expect(model.saveSettings())
+        #expect(load().settings.clearSaverSide == false)
     }
 
     @Test func accountsLineAsksForASignIn() {

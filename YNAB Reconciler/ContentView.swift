@@ -33,7 +33,8 @@ struct ContentView: View {
                 alreadyInYNAB: arguments.contains("-FixtureAlreadyInYNAB"),
                 coveredPurchase: arguments.contains("-FixtureCoveredPurchase"),
                 twinPurchases: arguments.contains("-FixtureTwinPurchases"),
-                sendUnclear: arguments.contains("-FixtureSendUnclear")
+                sendUnclear: arguments.contains("-FixtureSendUnclear"),
+                clearFails: arguments.contains("-FixtureClearFails")
             ))
             return
         }

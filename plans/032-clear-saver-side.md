@@ -43,11 +43,16 @@ Networking, the app, the privacy policy and their tests. No engine rule changes.
 - The first Send of a review with a transfer sent as cleared asks, before Face
   ID, in a system alert: "Mark the Saver side as cleared?" / "YNAB leaves the
   other side of a transfer uncleared. The app can mark it as cleared right after
-  sending. It changes nothing else on it." Buttons: "Mark as cleared" and "Leave
+  sending. It changes nothing else, and you can turn this off in Settings." Buttons: "Mark as cleared" and "Leave
   uncleared".
 - Either answer goes on with the send. The answer is kept in the settings and can
-  be changed in Settings, Advanced: "Mark both sides of a transfer as cleared".
-  The switch is off until answered.
+  be changed in Settings, Advanced, under Sending: "Mark the Saver side of
+  transfers as cleared". The switch is off until answered. Turning it on there
+  counts as the answer. The app never asks again.
+- When the answer is no, a review with a transfer that will be sent as cleared
+  says so under the Saver lines, in small secondary text: "The Saver side will
+  stay uncleared in YNAB." When the lines move to the end of the list, it goes
+  with them. Before the question has been answered, there is no label.
 - A dry run and sample mode don't ask.
 
 ### 4. `docs/privacy.md`
@@ -96,6 +101,9 @@ With `-FixtureSharedAccount -FixtureSaverLinks -FixtureCoveredPurchase`:
 4. With `-FixtureClearFails`, the send ends on the main screen with the message
    from section 2, and nothing is left to sort.
 5. A send with no transfer never asks.
+6. With the switch off, the review of a covered purchase shows "The Saver side
+   will stay uncleared in YNAB." With it on, or with no transfer in the review,
+   it doesn't.
 
 ## Tests
 - Networking: the PATCH body holds only `id` and `cleared`; other-side ids are

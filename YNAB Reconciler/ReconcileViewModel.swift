@@ -21,6 +21,8 @@ struct ReconcileSettings: Equatable {
     var shortlistSize: Int
     var heldStatus: String
     var dryRun: Bool
+    /// Whether a transfer sent as cleared gets its Saver side cleared too. Nil: not asked yet.
+    var clearSaverSide: Bool?
 
     static func defaults(calendar: Calendar = .current) -> ReconcileSettings {
         let now = Date()
@@ -41,7 +43,8 @@ struct ReconcileSettings: Equatable {
             scoreFloor: 25,
             shortlistSize: 5,
             heldStatus: "cleared",
-            dryRun: false
+            dryRun: false,
+            clearSaverSide: nil
         )
     }
 
@@ -339,6 +342,11 @@ struct SendReview: Identifiable, Equatable {
         }
     }
 
+    /// Whether a transfer in the request will be sent as cleared.
+    var hasClearedTransfer: Bool {
+        prepared.request.transactions.contains(where: \.isClearedTransfer)
+    }
+
     var hasMovements: Bool {
         everydayMovement != nil || !saverMovements.isEmpty
     }
@@ -403,6 +411,13 @@ struct RemovedRow: Identifiable, Equatable {
 /// Matching can't tell whether an entry is the one just sent or an equal one, but an entry that
 /// wasn't there before the first attempt can.
 struct UnresolvedSend {
+    /// What YNAB holds now of what was sent.
+    struct Arrivals: Equatable {
+        var upIDs: Set<String> = []
+        /// The other side of each transfer sent as cleared; nil when YNAB doesn't name it.
+        var saverSideIDs: [String?] = []
+    }
+
     struct Entry {
         /// The Up transactions behind the entry.
         let sourceIDs: [String]
@@ -440,9 +455,9 @@ struct UnresolvedSend {
         entries.append(entry)
     }
 
-    /// Takes out the entries YNAB holds now and returns their Up ids. One to one: an equal payee
-    /// goes first, then the YNAB id.
-    mutating func takeArrivals(in ynab: [YNABTransaction]) -> Set<String> {
+    /// Takes out the entries YNAB holds now and returns them. One to one: an equal payee goes
+    /// first, then the YNAB id.
+    mutating func takeArrivals(in ynab: [YNABTransaction]) -> Arrivals {
         var possible: [(otherPayee: Int, ynabID: String, index: Int)] = []
         for (index, entry) in entries.enumerated() {
             for found in ynab where entry.fits(found) {
@@ -450,20 +465,31 @@ struct UnresolvedSend {
                 possible.append((samePayee ? 0 : 1, found.id, index))
             }
         }
-        var arrivedUpIDs: Set<String> = []
+        let saverSides = Dictionary(ynab.map { ($0.id, $0.transferTransactionID) }, uniquingKeysWith: { first, _ in first })
+        var arrivals = Arrivals()
         var usedYNABIDs: Set<String> = []
         for pair in possible.sorted(by: <) {
-            let sourceIDs = entries[pair.index].sourceIDs
+            let entry = entries[pair.index]
             guard !usedYNABIDs.contains(pair.ynabID),
-                  arrivedUpIDs.isDisjoint(with: sourceIDs) else { continue }
+                  arrivals.upIDs.isDisjoint(with: entry.sourceIDs) else { continue }
             usedYNABIDs.insert(pair.ynabID)
-            arrivedUpIDs.formUnion(sourceIDs)
+            arrivals.upIDs.formUnion(entry.sourceIDs)
+            if entry.transaction.isClearedTransfer {
+                arrivals.saverSideIDs.append(saverSides[pair.ynabID] ?? nil)
+            }
         }
-        entries.removeAll { !arrivedUpIDs.isDisjoint(with: $0.sourceIDs) }
+        entries.removeAll { !arrivals.upIDs.isDisjoint(with: $0.sourceIDs) }
         for index in entries.indices {
             entries[index].knownYNABIDs.formUnion(usedYNABIDs)
         }
-        return arrivedUpIDs
+        return arrivals
+    }
+}
+
+nonisolated extension YNABCreateTransaction {
+    /// A transfer whose other side YNAB will leave uncleared, although this one is cleared.
+    var isClearedTransfer: Bool {
+        payeeID != nil && cleared == "cleared"
     }
 }
 
@@ -602,6 +628,8 @@ final class ReconcileViewModel {
 
     nonisolated static let logNotSavedMessage = "YNAB accepted the transactions, but duplicate protection could not be saved. Do not send them again."
 
+    nonisolated static let saverSideNotClearedMessage = "Sent. The Saver side couldn't be marked as cleared, so do that in YNAB."
+
     private enum DefaultsKey {
         static let startDate = "reconcileStartDate"
         static let partners = "splitPartnerHandles"
@@ -616,6 +644,7 @@ final class ReconcileViewModel {
         static let shortlistSize = "shortlistSize"
         static let heldStatus = "heldStatus"
         static let dryRun = "dryRun"
+        static let clearSaverSide = "clearSaverSide"
         static let lastRefresh = "lastRefresh"
         static let ynabTokenExpiresAt = "ynabTokenExpiresAt"
         static let ynabPlanName = "ynabPlanName"
@@ -647,6 +676,8 @@ final class ReconcileViewModel {
     var isSending = false
     /// True while YNAB is read again, just before and just after sending.
     private(set) var isCheckingYNAB = false
+    /// True while the review asks whether to clear the Saver side of transfers.
+    var isAskingAboutSaverSide = false
     /// Goes up each time a send closes the review.
     private(set) var completedSendCount = 0
     var sendResultMessage: String?
@@ -1809,6 +1840,7 @@ final class ReconcileViewModel {
 
     func prepareReview() {
         guard let reconciliation else { return }
+        if statusMessage == Self.saverSideNotClearedMessage { statusMessage = nil }
         guard balanceWarning == nil else {
             statusMessage = "Sending is blocked until the reconciliation balance identity is restored."
             return
@@ -1936,6 +1968,21 @@ final class ReconcileViewModel {
         return transaction.amount < 0 ? "Transfer to \(account)" : "Transfer from \(account)"
     }
 
+    /// Whether the review says that the Saver side will stay uncleared: only once the person has
+    /// chosen that.
+    func leavesSaverSideUncleared(_ review: SendReview) -> Bool {
+        settings.clearSaverSide == false && review.hasClearedTransfer
+    }
+
+    /// Keeps the answer for good. The send goes on with either.
+    func answerSaverSideQuestion(clear: Bool) {
+        settings.clearSaverSide = clear
+        persistSaverSideAnswer()
+        isAskingAboutSaverSide = false
+    }
+
+    /// Sends the review. The first time it holds a transfer sent as cleared, it only asks about
+    /// the Saver side; the answer calls this again.
     func confirmSend() async {
         guard let review, !isSending, !review.rows.isEmpty else { return }
         // Sample mode is always a dry run, whatever the toggle says.
@@ -1946,6 +1993,10 @@ final class ReconcileViewModel {
         guard isSignedInToYNAB else {
             statusMessage = Self.signInRequiredMessage
             sendResultMessage = Self.signInRequiredMessage
+            return
+        }
+        if settings.clearSaverSide == nil, review.hasClearedTransfer {
+            isAskingAboutSaverSide = true
             return
         }
         sendResultMessage = nil
@@ -1980,14 +2031,24 @@ final class ReconcileViewModel {
         // Someone else may have entered these since the last refresh, or an earlier send may have
         // arrived late.
         let ynabIDsBefore: Set<String>
+        let late: UnresolvedSend.Arrivals
         do {
             let latest = try await client.fetchTransactions(
                 planID: review.planID,
                 accountID: review.accountID,
                 since: localDate(from: resultsStartDate ?? settings.startDate)
             )
-            guard logArrivals(in: latest, planID: review.planID, accountID: review.accountID) != nil,
-                  isStillCurrent(review, against: latest) else { return }
+            guard let arrivals = logArrivals(
+                in: latest,
+                planID: review.planID,
+                accountID: review.accountID
+            ) else { return }
+            guard isStillCurrent(review, against: latest) else {
+                await clearSaverSides(arrivals.saverSideIDs, planID: review.planID, with: client)
+                return
+            }
+            // Cleared after the create, so nothing slow comes between the check and the create.
+            late = arrivals
             ynabIDsBefore = Set(latest.map(\.id))
         } catch {
             sendResultMessage = sendFailureMessage(
@@ -2000,16 +2061,19 @@ final class ReconcileViewModel {
         isCheckingYNAB = false
 
         let isClearSuccess: Bool
+        var saverSideIDs: [String?] = []
         do {
-            let createdIDs = try await client.createTransactions(
+            let created = try await client.createTransactions(
                 planID: review.planID,
                 request: review.prepared.request
             )
-            isClearSuccess = createdIDs.count == review.prepared.request.transactions.count
+            isClearSuccess = created.ids.count == review.prepared.request.transactions.count
+            saverSideIDs = Self.saverSideIDs(of: created, for: review)
         } catch where Self.wasRefused(error) {
             // Without a connection YNAB refused nothing, so an earlier send stays in doubt.
             if !(error is URLError) { unresolvedSend = nil }
             sendResultMessage = sendFailureMessage(for: error, otherwise: Self.nothingSentMessage)
+            await clearSaverSides(late.saverSideIDs, planID: review.planID, with: client)
             return
         } catch {
             isClearSuccess = false
@@ -2021,6 +2085,7 @@ final class ReconcileViewModel {
             unresolvedSend = nil
             // Logged before reading, so nothing that happens next can lose it.
             guard logAsSent(review.prepared.sourceIDs.flatMap { $0 }) else { return }
+            await clearSaverSides(late.saverSideIDs + saverSideIDs, planID: review.planID, with: client)
             var reading = await readYNABAgain(for: review, with: client)
             if let first = reading, arrivedCount(of: review, in: first) < review.selections.count {
                 await pause(.seconds(3))
@@ -2030,8 +2095,35 @@ final class ReconcileViewModel {
         } else {
             self.review?.mayHaveBeenSent = true
             keepUnresolved(review, ynabIDsBefore: ynabIDsBefore)
+            await clearSaverSides(late.saverSideIDs, planID: review.planID, with: client)
             await resolveUnclearSend(of: review, with: client)
         }
+    }
+
+    /// The other side of each transfer in the review that was sent as cleared, from YNAB's answer
+    /// to the create. Nil for one it doesn't name.
+    private static func saverSideIDs(of created: YNABCreateResult, for review: SendReview) -> [String?] {
+        let expected = review.prepared.request.transactions.count(where: \.isClearedTransfer)
+        let named = created.transfers
+            .filter { $0.accountID == review.accountID && $0.cleared == "cleared" }
+            .map(\.otherSideID)
+            .prefix(expected)
+        return Array(named) + Array(repeating: nil, count: expected - named.count)
+    }
+
+    /// Marks the Saver side of transfers this app has just sent as cleared, if the person agreed.
+    /// The transfers are in YNAB and logged by now, so a failure only leaves a message for the
+    /// main screen.
+    private func clearSaverSides(_ ids: [String?], planID: String, with client: YNABClient) async {
+        guard settings.clearSaverSide == true, !ids.isEmpty else { return }
+        let known = ids.compactMap { $0 }
+        do {
+            try await client.markCleared(planID: planID, transactionIDs: known)
+            if known.count == ids.count { return }
+        } catch {
+            // Said below, like a side YNAB didn't name.
+        }
+        statusMessage = Self.saverSideNotClearedMessage
     }
 
     /// Finds out what an unclear answer to the create meant.
@@ -2047,7 +2139,8 @@ final class ReconcileViewModel {
                 planID: review.planID,
                 accountID: review.accountID
             ) else { return }
-            let arrivedCount = review.prepared.sourceIDs.count { arrived.isSuperset(of: $0) }
+            await clearSaverSides(arrived.saverSideIDs, planID: review.planID, with: client)
+            let arrivedCount = review.prepared.sourceIDs.count { arrived.upIDs.isSuperset(of: $0) }
             if arrivedCount == review.prepared.sourceIDs.count {
                 closeReview(installing: reading)
                 return
@@ -2076,15 +2169,19 @@ final class ReconcileViewModel {
         unresolvedSend = unresolved
     }
 
-    /// Logs as sent what YNAB holds now of an earlier unclear send, and returns its Up ids. Nil
-    /// when the log can't be saved.
-    private func logArrivals(in ynab: [YNABTransaction], planID: String, accountID: String) -> Set<String>? {
+    /// Logs as sent what YNAB holds now of an earlier unclear send, and returns it. Nil when the
+    /// log can't be saved.
+    private func logArrivals(
+        in ynab: [YNABTransaction],
+        planID: String,
+        accountID: String
+    ) -> UnresolvedSend.Arrivals? {
         guard var unresolved = unresolvedSend,
-              unresolved.planID == planID, unresolved.accountID == accountID else { return [] }
+              unresolved.planID == planID, unresolved.accountID == accountID else { return .init() }
         let arrived = unresolved.takeArrivals(in: ynab)
-        guard !arrived.isEmpty else { return [] }
+        guard !arrived.upIDs.isEmpty else { return .init() }
         unresolvedSend = unresolved.entries.isEmpty ? nil : unresolved
-        return logAsSent(arrived) ? arrived : nil
+        return logAsSent(arrived.upIDs) ? arrived : nil
     }
 
     private func forgetUnresolvedSendOfAnotherAccount() {
@@ -2153,7 +2250,7 @@ final class ReconcileViewModel {
             install(reading, accountID: review.accountID)
         }
         review = nil
-        statusMessage = nil
+        if statusMessage != Self.saverSideNotClearedMessage { statusMessage = nil }
         completedSendCount += 1
     }
 
@@ -2642,6 +2739,12 @@ final class ReconcileViewModel {
         }
     }
 
+    /// Nothing is written until the question has been answered.
+    private func persistSaverSideAnswer() {
+        guard let answer = settings.clearSaverSide else { return }
+        defaults.set(answer, forKey: DefaultsKey.clearSaverSide)
+    }
+
     private func persistParameters() {
         defaults.set(settings.partnerHandles, forKey: DefaultsKey.partners)
         defaults.set(settings.sharedAccount, forKey: DefaultsKey.sharedAccount)
@@ -2654,6 +2757,7 @@ final class ReconcileViewModel {
         defaults.set(settings.shortlistSize, forKey: DefaultsKey.shortlistSize)
         defaults.set(settings.heldStatus, forKey: DefaultsKey.heldStatus)
         defaults.set(settings.dryRun, forKey: DefaultsKey.dryRun)
+        persistSaverSideAnswer()
     }
 
     private static func loadSettings(
@@ -2675,6 +2779,8 @@ final class ReconcileViewModel {
         settings.shortlistSize = positive(defaults.integer(forKey: DefaultsKey.shortlistSize), fallback: 5)
         settings.heldStatus = defaults.string(forKey: DefaultsKey.heldStatus) ?? "cleared"
         settings.dryRun = defaults.bool(forKey: DefaultsKey.dryRun)
+        // Missing in what earlier versions saved: not asked yet.
+        settings.clearSaverSide = defaults.object(forKey: DefaultsKey.clearSaverSide) as? Bool
         return settings
     }
 

@@ -1130,6 +1130,21 @@ struct CoveredFromLabel: View {
     }
 }
 
+/// A category the app suggests, in the list and at the top of the category picker.
+struct SuggestedCategoryLabel: View {
+    let name: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: "sparkle")
+                .imageScale(.small)
+                .accessibilityHidden(true)
+            Text(name)
+        }
+        .foregroundStyle(AppTheme.suggestion)
+    }
+}
+
 /// An entry: its name and category on the left, its amount and date on the right.
 private struct ActionRowLabel: View {
     enum Line {
@@ -1212,12 +1227,7 @@ private struct ActionRowLabel: View {
             Text(text)
                 .foregroundStyle(.secondary)
         case let .suggested(text):
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Image(systemName: "sparkle")
-                    .imageScale(.small)
-                Text(text)
-            }
-            .foregroundStyle(AppTheme.suggestion)
+            SuggestedCategoryLabel(name: text)
         case let .needed(text):
             Text(text)
                 .foregroundStyle(AppTheme.standout)

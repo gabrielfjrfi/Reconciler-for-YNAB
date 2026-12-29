@@ -6,9 +6,38 @@ public protocol YNABClientProtocol: Sendable {
     func fetchTransactions(planID: String, accountID: String, since: LocalDate) async throws -> [YNABTransaction]
     func fetchCategories(planID: String) async throws -> YNABCategoryList
     func fetchPayees(planID: String) async throws -> [String]
-    func createTransactions(planID: String, request: YNABCreateRequest) async throws -> [String]
+    func createTransactions(planID: String, request: YNABCreateRequest) async throws -> YNABCreateResult
+    func markCleared(planID: String, transactionIDs: [String]) async throws
     func fetchPlans() async throws -> [YNABPlanSummary]
     func fetchAccounts(planID: String) async throws -> [YNABAccountSummary]
+}
+
+/// What YNAB says it created.
+public struct YNABCreateResult: Equatable, Sendable {
+    /// The ids of the entries created, each one once, in order of first appearance.
+    public let ids: [String]
+    /// The transfers among them, as far as YNAB describes them.
+    public let transfers: [YNABCreatedTransfer]
+
+    public init(ids: [String], transfers: [YNABCreatedTransfer] = []) {
+        self.ids = ids
+        self.transfers = transfers
+    }
+}
+
+/// A transfer YNAB created, with the entry it made itself in the other account.
+public struct YNABCreatedTransfer: Equatable, Sendable {
+    public let id: String
+    public let accountID: String?
+    public let cleared: String?
+    public let otherSideID: String
+
+    public init(id: String, accountID: String?, cleared: String?, otherSideID: String) {
+        self.id = id
+        self.accountID = accountID
+        self.cleared = cleared
+        self.otherSideID = otherSideID
+    }
 }
 
 /// A YNAB plan as offered in the setup pickers.
@@ -177,12 +206,13 @@ public struct YNABClient: YNABClientProtocol, Sendable {
         return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
-    /// The ids of the entries created, each one once, in order of first appearance. YNAB lists a
-    /// transfer's id twice in `transaction_ids`, so the raw list can be longer than the request.
+    /// YNAB lists a transfer's id twice in `transaction_ids`, so the raw list can be longer than
+    /// the request; the result has each id once. The other side of a transfer is only described,
+    /// so an answer without it is still a success.
     public func createTransactions(
         planID: String,
         request: YNABCreateRequest
-    ) async throws -> [String] {
+    ) async throws -> YNABCreateResult {
         let body: Data
         do {
             body = try request.encoded()
@@ -192,11 +222,49 @@ public struct YNABClient: YNABClientProtocol, Sendable {
         let data = try await sendWithPlanFallback(
             planID: planID,
             suffix: "transactions",
-            body: body
+            method: "POST",
+            body: body,
+            // After a 5xx, YNAB may already have saved these. Repeating the
+            // request could enter them twice.
+            retriesServerErrors: false
         )
         let response: CreateResponse = try decode(data)
         var seen: Set<String> = []
-        return response.data.transactionIDs.filter { seen.insert($0).inserted }
+        let ids = response.data.transactionIDs.filter { seen.insert($0).inserted }
+        var described: Set<String> = []
+        let transfers = response.data.transactions.compactMap { transaction -> YNABCreatedTransfer? in
+            guard let otherSideID = transaction.transferTransactionID,
+                  seen.contains(transaction.id),
+                  described.insert(transaction.id).inserted else { return nil }
+            return YNABCreatedTransfer(
+                id: transaction.id,
+                accountID: transaction.accountID,
+                cleared: transaction.cleared,
+                otherSideID: otherSideID
+            )
+        }
+        return YNABCreateResult(ids: ids, transfers: transfers)
+    }
+
+    /// Sets existing entries to cleared, and nothing else about them. Setting it twice changes
+    /// nothing, so it is retried like a read.
+    public func markCleared(planID: String, transactionIDs: [String]) async throws {
+        guard !transactionIDs.isEmpty else { return }
+        let body: Data
+        do {
+            body = try JSONEncoder().encode(
+                ClearRequest(transactions: transactionIDs.map { ClearRequest.Entry(id: $0) })
+            )
+        } catch {
+            throw NetworkError.decodingFailure
+        }
+        _ = try await sendWithPlanFallback(
+            planID: planID,
+            suffix: "transactions",
+            method: "PATCH",
+            body: body,
+            retriesServerErrors: true
+        )
     }
 
     /// Every plan, from `/plans` or, on a 404, `/budgets`. Not cached.
@@ -254,12 +322,25 @@ public struct YNABClient: YNABClientProtocol, Sendable {
     private func sendWithPlanFallback(
         planID: String,
         suffix: String,
-        body: Data
+        method: String,
+        body: Data,
+        retriesServerErrors: Bool
     ) async throws -> Data {
+        func send(_ noun: String) async throws -> Data {
+            try await httpClient.execute(
+                .authenticated(
+                    url: baseURL.appending(path: "\(noun)/\(planID)/\(suffix)"),
+                    token: token,
+                    method: method,
+                    body: body
+                ),
+                retriesServerErrors: retriesServerErrors
+            )
+        }
         do {
-            return try await send(noun: "plans", planID: planID, suffix: suffix, body: body)
+            return try await send("plans")
         } catch NetworkError.wrongPlanOrAccount {
-            return try await send(noun: "budgets", planID: planID, suffix: suffix, body: body)
+            return try await send("budgets")
         }
     }
 
@@ -274,21 +355,6 @@ public struct YNABClient: YNABClientProtocol, Sendable {
         components?.queryItems = queryItems.isEmpty ? nil : queryItems
         guard let finalURL = components?.url else { throw NetworkError.invalidURL }
         return try await httpClient.execute(.authenticated(url: finalURL, token: token))
-    }
-
-    private func send(
-        noun: String,
-        planID: String,
-        suffix: String,
-        body: Data
-    ) async throws -> Data {
-        let url = baseURL.appending(path: "\(noun)/\(planID)/\(suffix)")
-        // After a 5xx, YNAB may already have saved these. Repeating the
-        // request could enter them twice.
-        return try await httpClient.execute(
-            .authenticated(url: url, token: token, method: "POST", body: body),
-            retriesServerErrors: false
-        )
     }
 
     private func decode<T: Decodable>(_ data: Data) throws -> T {
@@ -372,10 +438,42 @@ private struct CreateResponse: Decodable {
 
     struct DataContainer: Decodable {
         let transactionIDs: [String]
+        let transactions: [Transaction]
 
         enum CodingKeys: String, CodingKey {
+            case transactions
             case transactionIDs = "transaction_ids"
         }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            transactionIDs = try container.decode([String].self, forKey: .transactionIDs)
+            // The ids decide whether it worked. Details that can't be read must not make a
+            // success look like a failure.
+            transactions = (try? container.decodeIfPresent([Transaction].self, forKey: .transactions)) ?? []
+        }
+    }
+
+    struct Transaction: Decodable {
+        let id: String
+        let accountID: String?
+        let cleared: String?
+        let transferTransactionID: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, cleared
+            case accountID = "account_id"
+            case transferTransactionID = "transfer_transaction_id"
+        }
+    }
+}
+
+private struct ClearRequest: Encodable {
+    let transactions: [Entry]
+
+    struct Entry: Encodable {
+        let id: String
+        let cleared = "cleared"
     }
 }
 

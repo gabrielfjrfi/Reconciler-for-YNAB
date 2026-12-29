@@ -36,8 +36,12 @@ Tap Sign in with YNAB. You sign in on YNAB's own website and approve access.
 The app never sees your YNAB password. You stay signed in until you sign out.
 
 **What does the app change in YNAB?**
-It only adds the new transactions you review and confirm. It never edits,
-flags or deletes existing transactions.
+It adds the new transactions you review and confirm. When you send a transfer
+to or from a savings account, YNAB creates the entry in that other account
+itself and leaves it uncleared. If you agree, the app marks that one entry as
+cleared right after sending. The app asks once, and you can change your answer
+in Settings > Advanced. It changes nothing else about that entry, and it never
+edits, flags or deletes any other existing transaction.
 
 **How do I remove my data?**
 In the app, open Settings and tap Sign out next to YNAB, clear the Up token,

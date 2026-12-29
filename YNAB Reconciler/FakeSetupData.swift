@@ -115,8 +115,9 @@ nonisolated private struct FakeSetupYNABClient: YNABClientProtocol {
     }
     func fetchCategories(planID: String) async throws -> YNABCategoryList { throw FakeSetupError() }
     func fetchPayees(planID: String) async throws -> [String] { throw FakeSetupError() }
-    func createTransactions(planID: String, request: YNABCreateRequest) async throws -> [String] {
+    func createTransactions(planID: String, request: YNABCreateRequest) async throws -> YNABCreateResult {
         throw FakeSetupError()
     }
+    func markCleared(planID: String, transactionIDs: [String]) async throws { throw FakeSetupError() }
 }
 #endif

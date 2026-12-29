@@ -353,7 +353,7 @@ struct NetworkingTests {
                 ? .init(status: 429, headers: ["Retry-After": "0"], data: Data())
                 : .init(status: 201, data: Data(#"{"data":{"transaction_ids":["created"]}}"#.utf8))
         }
-        #expect(try await client.createTransactions(planID: "plan", request: request) == ["created"])
+        #expect(try await client.createTransactions(planID: "plan", request: request).ids == ["created"])
         #expect(FakeURLProtocol.requests().count == 2)
     }
 
@@ -431,7 +431,7 @@ struct NetworkingTests {
             )
         ])
 
-        let ids = try await client.createTransactions(planID: "plan", request: request)
+        let ids = try await client.createTransactions(planID: "plan", request: request).ids
         let sent = try #require(FakeURLProtocol.requests().first)
         let expectedBody = try request.encoded()
 
@@ -456,14 +456,82 @@ struct NetworkingTests {
         FakeURLProtocol.configure { _, _ in
             .init(status: 201, data: Data(#"{"data":{"transaction_ids":["a","a"]}}"#.utf8))
         }
-        let one = try await client.createTransactions(planID: "plan", request: .init(transactions: [transfer]))
+        let one = try await client.createTransactions(planID: "plan", request: .init(transactions: [transfer])).ids
         #expect(one == ["a"])
 
         FakeURLProtocol.configure { _, _ in
             .init(status: 201, data: Data(#"{"data":{"transaction_ids":["a","b","b"]}}"#.utf8))
         }
-        let two = try await client.createTransactions(planID: "plan", request: .init(transactions: [purchase, transfer]))
+        let two = try await client.createTransactions(planID: "plan", request: .init(transactions: [purchase, transfer])).ids
         #expect(two == ["a", "b"])
+    }
+
+    @Test("The other side of a created transfer is read; without it the create is still a success")
+    func createNamesTheOtherSide() async throws {
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+        let request = YNABCreateRequest(transactions: [
+            YNABCreateTransaction(
+                accountID: "account", date: try LocalDate(isoDate: "2026-09-14"), amount: 62_400, transferPayeeID: "payee", cleared: "cleared"
+            )
+        ])
+        func answer(_ transactions: String) async throws -> YNABCreateResult {
+            FakeURLProtocol.configure { _, _ in
+                .init(status: 201, data: Data(#"{"data":{"transaction_ids":["a","a"]\#(transactions)}}"#.utf8))
+            }
+            return try await client.createTransactions(planID: "plan", request: request)
+        }
+
+        // Listed twice, as its id is, and beside an entry that wasn't created.
+        let transfer = #"{"id":"a","account_id":"account","cleared":"cleared","transfer_transaction_id":"b"}"#
+        let named = try await answer(#","transactions":[\#(transfer),\#(transfer),{"id":"z","transfer_transaction_id":"y"}]"#)
+        #expect(named == YNABCreateResult(
+            ids: ["a"],
+            transfers: [YNABCreatedTransfer(id: "a", accountID: "account", cleared: "cleared", otherSideID: "b")]
+        ))
+
+        for unnamed in [
+            "",
+            #","transactions":null"#,
+            #","transactions":[{"id":"a"}]"#,
+            #","transactions":[{"id":"a","transfer_transaction_id":null}]"#,
+            #","transactions":[{"id":7}]"#
+        ] {
+            #expect(try await answer(unnamed) == YNABCreateResult(ids: ["a"]))
+        }
+    }
+
+    @Test("Clearing sends only ids and the cleared status, and is retried like a read")
+    func markCleared() async throws {
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+        FakeURLProtocol.configure { _, attempt in .init(status: attempt == 1 ? 500 : 200, data: Data("{}".utf8)) }
+
+        try await client.markCleared(planID: "plan", transactionIDs: ["b", "d"])
+
+        let requests = FakeURLProtocol.requests()
+        #expect(requests.count == 2)
+        for request in requests {
+            #expect(request.httpMethod == "PATCH")
+            #expect(request.url?.path == "/v1/plans/plan/transactions")
+            let body = try JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? NSDictionary
+            #expect(body == ["transactions": [["id": "b", "cleared": "cleared"], ["id": "d", "cleared": "cleared"]]])
+        }
+
+        FakeURLProtocol.configure { _, _ in .init(status: 200, data: Data("{}".utf8)) }
+        try await client.markCleared(planID: "plan", transactionIDs: [])
+        #expect(FakeURLProtocol.requests().isEmpty)
+    }
+
+    @Test("An entry's other side is decoded, also when missing or null")
+    func otherSideOfAnEntry() throws {
+        func decode(_ field: String) throws -> YNABTransaction {
+            try JSONDecoder().decode(
+                YNABTransaction.self,
+                from: Data(#"{"id":"a","date":"2026-09-14","amount":1000\#(field)}"#.utf8)
+            )
+        }
+        #expect(try decode(#","transfer_transaction_id":"b""#).transferTransactionID == "b")
+        #expect(try decode(#","transfer_transaction_id":null"#).transferTransactionID == nil)
+        #expect(try decode("").transferTransactionID == nil)
     }
 
     @Test("Up ping succeeds on 200 and maps 401 to invalidToken")

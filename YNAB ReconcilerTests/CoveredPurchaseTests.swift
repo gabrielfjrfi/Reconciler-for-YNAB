@@ -239,6 +239,7 @@ struct CoveredPurchaseTests {
             pause: { _ in }
         )
         model.settings.sharedAccount = true
+        model.settings.clearSaverSide = false
         model.installSharedAccount(coveredPurchase: true)
         model.setSaverLinks(["fake-saver-holiday": .ynabAccount(id: "fake-ynab-holiday")])
         model.toggleSelection(for: try #require(addRows(in: model).first))

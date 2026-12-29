@@ -5,7 +5,7 @@ permalink: /privacy
 
 # Reconciler for YNAB Privacy Policy
 
-**Last updated:** 27 December 2026
+**Last updated:** 29 December 2026
 
 This Privacy Policy describes how Reconciler for YNAB ("the app") accesses, uses, stores
 and protects data. The app is an independent iPhone application that compares
@@ -26,10 +26,21 @@ transactions against the user's YNAB account. It is used for no other purpose.
   accounts, categories, payees and the transactions of the account selected by
   the user. The only data the app writes to YNAB is new transactions that the
   user has reviewed and confirmed (date, amount, payee name, category, memo
-  and cleared status; YNAB creates a payee where the name is new). Where the
-  user confirms a transfer to or from a savings account, YNAB also shows it in
-  that other account. The app does not edit, flag or delete existing transactions and makes no other
-  change to the user's plan.
+  and cleared status; YNAB creates a payee where the name is new).
+  Where the user confirms a transfer to or from a savings account, YNAB
+  automatically creates the corresponding entry in that other account.
+
+  **Limited modification of existing entries.** The app modifies an existing
+  entry in YNAB in one circumstance only. Immediately following the submission of
+  a transfer confirmed by the user, and provided that the user has consented
+  within the app, the app may update the cleared status of the corresponding
+  entry that YNAB has created in the other account, so that it is consistent with
+  the status of the transfer submitted. That modification is confined to the
+  cleared status of entries arising from transfers submitted through the app; no
+  other attribute of those entries is altered. Consent may be withdrawn at any
+  time in the app's settings. Save as expressly stated in this paragraph, the app
+  does not edit, flag or delete existing transactions, and makes no other change
+  to the user's plan.
 
 ## 2. Storage and security
 

@@ -2,7 +2,7 @@ import SwiftUI
 import TransactionKit
 
 struct ReviewSheet: View {
-    let model: ReconcileViewModel
+    @Bindable var model: ReconcileViewModel
     /// The review the sheet was opened with, still shown while it closes after a send.
     private let opened: SendReview
     @Environment(\.dismiss) private var dismiss
@@ -20,6 +20,10 @@ struct ReviewSheet: View {
     /// With many Savers or very large text the amounts would hide the list, so they go to its end.
     private var movementsScroll: Bool {
         movementsHeight > sheetHeight / 2
+    }
+
+    private var showsUnclearedNote: Bool {
+        model.leavesSaverSideUncleared(review)
     }
 
     var body: some View {
@@ -65,7 +69,7 @@ struct ReviewSheet: View {
                     }
 
                     if movementsScroll {
-                        MovementSections(review: review)
+                        MovementSections(review: review, showsUnclearedNote: showsUnclearedNote)
                     }
                 }
                 .appCardRows()
@@ -87,28 +91,47 @@ struct ReviewSheet: View {
                     ReviewSummaryBar(
                         review: review,
                         showsMovements: !movementsScroll,
+                        showsUnclearedNote: showsUnclearedNote,
                         isDryRun: model.settings.dryRun,
                         isSending: model.isSending,
                         isChecking: model.isCheckingYNAB
                     ) {
-                        _ = Task {
-                            await model.confirmSend()
-                        }
+                        send()
                     }
                 }
             }
             .interactiveDismissDisabled(model.isSending)
+            .alert("Mark the Saver side as cleared?", isPresented: $model.isAskingAboutSaverSide) {
+                Button("Mark as cleared") { answerSaverSideQuestion(clear: true) }
+                Button("Leave uncleared") { answerSaverSideQuestion(clear: false) }
+            } message: {
+                Text("YNAB leaves the other side of a transfer uncleared. The app can mark it as cleared right after sending. It changes nothing else, and you can turn this off in Settings.")
+            }
+            // The app's accent is hard to read on a system alert's buttons.
+            .tint(.primary)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
         .background(alignment: .bottom) {
             // Measured apart from the card, so moving the amounts doesn't change the answer.
-            MovementLines(review: review)
+            MovementLines(review: review, showsUnclearedNote: showsUnclearedNote)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { movementsHeight = $0 }
                 .padding(.horizontal, ReviewSummaryBar.inset * 2)
                 .hidden()
                 .accessibilityHidden(true)
         }
+    }
+
+    private func send() {
+        Task {
+            await model.confirmSend()
+        }
+    }
+
+    /// Either answer goes on with the send.
+    private func answerSaverSideQuestion(clear: Bool) {
+        model.answerSaverSideQuestion(clear: clear)
+        send()
     }
 }
 
@@ -192,6 +215,7 @@ private struct ReviewSummaryBar: View {
     let review: SendReview
     /// False when the amounts are at the end of the list instead.
     let showsMovements: Bool
+    let showsUnclearedNote: Bool
     let isDryRun: Bool
     let isSending: Bool
     let isChecking: Bool
@@ -200,8 +224,8 @@ private struct ReviewSummaryBar: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            if showsMovements, review.hasMovements {
-                MovementLines(review: review)
+            if showsMovements, review.hasMovements || showsUnclearedNote {
+                MovementLines(review: review, showsUnclearedNote: showsUnclearedNote)
             }
             Button(buttonTitle) {
                 confirm()
@@ -244,6 +268,7 @@ private struct ReviewSummaryBar: View {
 /// How much each YNAB account will move by, as shown in the card with Send.
 private struct MovementLines: View {
     let review: SendReview
+    let showsUnclearedNote: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -262,6 +287,9 @@ private struct MovementLines: View {
                     MovementLine(movement: movement)
                 }
             }
+            if showsUnclearedNote {
+                UnclearedNote()
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -270,6 +298,7 @@ private struct MovementLines: View {
 /// The same lines as the last sections of the list, when the card has no room for them.
 private struct MovementSections: View {
     let review: SendReview
+    let showsUnclearedNote: Bool
 
     var body: some View {
         if let movement = review.everydayMovement {
@@ -277,16 +306,29 @@ private struct MovementSections: View {
                 MovementLine(movement: movement)
             }
         }
-        if !review.saverMovements.isEmpty {
+        if !review.saverMovements.isEmpty || showsUnclearedNote {
             Section {
                 ForEach(review.saverMovements) { movement in
                     MovementLine(movement: movement)
+                }
+                if showsUnclearedNote {
+                    UnclearedNote()
                 }
             } header: {
                 Text("Savers in YNAB")
                     .accessibilityAddTraits(.isHeader)
             }
         }
+    }
+}
+
+/// Under the Savers, when the person chose to leave their side of a transfer as YNAB makes it.
+private struct UnclearedNote: View {
+    var body: some View {
+        Text("The Saver side will stay uncleared in YNAB.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

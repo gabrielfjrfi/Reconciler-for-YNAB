@@ -111,6 +111,10 @@ struct AdvancedSettingsView: View {
                 Text("Uncleared").tag("uncleared")
             }
             .accessibilityHint("The cleared status they get in YNAB")
+            Toggle("Mark the Saver side of transfers as cleared", isOn: Binding(
+                get: { model.settings.clearSaverSide ?? false },
+                set: { model.settings.clearSaverSide = $0 }
+            ))
             Toggle("Dry run", isOn: $model.settings.dryRun)
                 .accessibilityHint("Builds and reports the exact payload without sending it")
                 .disabled(model.isSampleMode)

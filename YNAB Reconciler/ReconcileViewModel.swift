@@ -197,6 +197,18 @@ struct ActionRow: Identifiable, Equatable {
     var ynabEntry: YNABEntry?
     /// The current and corrected amounts and the cause, for `.amend` rows.
     var amend: AmendDetail?
+    /// The transfer that paid for this purchase, for a purchase covered from a Saver.
+    var cover: CoverInfo?
+
+    /// The row and, for a covered purchase, its cover: they are ticked and unticked together.
+    var entryIDs: Set<String> {
+        Set([id, cover?.upID].compactMap { $0 })
+    }
+
+    /// What the whole row moves on the everyday account.
+    var totalEffectCents: Int {
+        balanceEffectCents + (cover?.cents ?? 0)
+    }
 
     /// What happened, in words, for `.amend` rows.
     var whatHappened: String? {
@@ -253,22 +265,45 @@ struct ReviewRow: Identifiable, Equatable {
     let payee: String
     let category: String
     let cents: Int
+    /// The Saver that paid for a covered purchase, and the entry its transfer is sent as.
+    var coveredFrom: String?
+    var coverID: String?
+    /// For a transfer, the YNAB account on the other side.
+    var saverAccount: ReviewAccount?
+}
+
+/// A YNAB account in the review, by its exact name in YNAB.
+struct ReviewAccount: Equatable {
+    let id: String
+    let name: String
+}
+
+/// How much one YNAB account will move by.
+struct ReviewMovement: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let cents: Int
 }
 
 struct SendReview: Identifiable, Equatable {
     let id: UUID
+    /// What the person confirms. A covered purchase and its cover are one row.
     let rows: [ReviewRow]
-    let totalCents: Int
-    let outstandingAfterCents: Int
     let payloadJSON: String
     let prepared: PreparedSend
     /// The plan and account the review was built for.
     var planID = ""
     var accountID = ""
-    /// What was asked for, in the order of `rows`, so the request can be rebuilt.
+    /// One per entry in the request, in the same order.
+    var entries: [ReviewRow] = []
+    /// The everyday account's name in YNAB, when it is known.
+    var accountName: String?
+    /// What was asked for, in the order of `entries`, so the request can be rebuilt.
     var selections: [SendSelection] = []
     /// Rows taken out because YNAB changed since the last refresh.
     var removed: [RemovedRow] = []
+    /// An earlier send had an unclear answer, so nothing here may say that nothing was sent.
+    var mayHaveBeenSent = false
 
     /// The review list's header: "1 transaction", "2 transactions".
     var countLabel: String {
@@ -278,6 +313,58 @@ struct SendReview: Identifiable, Equatable {
     /// How many removed rows are in YNAB now, with the same amount or another one.
     var alreadyInYNABCount: Int {
         removed.count { $0.reason != .changed }
+    }
+
+    /// What the everyday account will move by. Nil at $0.00.
+    var everydayMovement: ReviewMovement? {
+        let cents = entries.reduce(0) { $0 + $1.cents }
+        guard cents != 0 else { return nil }
+        let name = accountName.map { "YNAB \($0)" } ?? "YNAB"
+        return ReviewMovement(id: accountID, title: "\(name) will move", cents: cents)
+    }
+
+    /// What each Saver account will move by, in the order of the entries. YNAB makes the other
+    /// side of a transfer itself, with the opposite sign.
+    var saverMovements: [ReviewMovement] {
+        var accounts: [ReviewAccount] = []
+        var cents: [String: Int] = [:]
+        for entry in entries {
+            guard let account = entry.saverAccount else { continue }
+            if cents[account.id] == nil { accounts.append(account) }
+            cents[account.id, default: 0] -= entry.cents
+        }
+        return accounts.compactMap { account in
+            guard let moved = cents[account.id], moved != 0 else { return nil }
+            return ReviewMovement(id: account.id, title: "\(account.name) will move", cents: moved)
+        }
+    }
+
+    var hasMovements: Bool {
+        everydayMovement != nil || !saverMovements.isEmpty
+    }
+
+    var noticeTitle: String {
+        let count = alreadyInYNABCount
+        guard count > 0 else { return "The list has changed" }
+        return "\(Self.transactionCount(count)) \(count == 1 ? "is" : "are") already in YNAB"
+    }
+
+    /// Why rows were taken out, which half when it was only one of a covered purchase, and that
+    /// nothing has gone to YNAB yet when that is certain.
+    var noticeText: String {
+        let reason = switch (alreadyInYNABCount, mayHaveBeenSent) {
+        case (0, _): "Something changed in YNAB after your last refresh."
+        case (1, false): "It was added after your last refresh, so it won't be sent again."
+        case (_, false): "They were added after your last refresh, so they won't be sent again."
+        case (1, true): "It's in YNAB now, so it won't be sent again."
+        case (_, true): "They're in YNAB now, so they won't be sent again."
+        }
+        let halves = removed.compactMap { removed -> String? in
+            guard let other = rows.first(where: { $0.id == removed.otherHalfID }) else { return nil }
+            return "Only \u{201C}\(removed.row.payee)\u{201D} was taken out. \u{201C}\(other.payee)\u{201D} is still in the list."
+        }
+        let ending = mayHaveBeenSent ? [] : ["Nothing has been sent yet."]
+        return ([reason] + halves + ending).joined(separator: " ")
     }
 
     static func transactionCount(_ count: Int) -> String {
@@ -297,6 +384,8 @@ struct RemovedRow: Identifiable, Equatable {
 
     let row: ReviewRow
     let reason: Reason
+    /// The other half of a covered purchase, when only this one was taken out.
+    var otherHalfID: String?
 
     var id: String { row.id }
 
@@ -407,6 +496,12 @@ final class ReconcileViewModel {
         let reconciliation: Reconciliation
     }
 
+    /// What YNAB holds after a send.
+    private struct YNABReading {
+        let transactions: [YNABTransaction]
+        let accounts: [YNABAccountSummary]
+    }
+
     private enum RefreshFailure: Error {
         case overallTimeout
         /// YNAB rejected the token; Up's `invalidToken` stays a `NetworkError`.
@@ -435,6 +530,7 @@ final class ReconcileViewModel {
     nonisolated static let checkFailedMessage = "Couldn't check YNAB first. Nothing was sent. Try again."
     nonisolated static let nothingSentMessage = "Nothing was sent. Try again in a moment."
     nonisolated static let maybeSentMessage = "YNAB may have received these. Tap Send to check again: anything already there won't be sent twice."
+    nonisolated static let notInYNABYetMessage = "YNAB doesn't show these yet. Tap Send to try again: the app checks first."
 
     private enum DefaultsKey {
         static let startDate = "reconcileStartDate"
@@ -479,8 +575,10 @@ final class ReconcileViewModel {
     var pushedLogNeedsReset = false
     var review: SendReview?
     var isSending = false
-    /// True while YNAB is read again, just before sending.
+    /// True while YNAB is read again, just before and just after sending.
     private(set) var isCheckingYNAB = false
+    /// Goes up each time a send closes the review.
+    private(set) var completedSendCount = 0
     var sendResultMessage: String?
     /// The start date used by the last successful refresh; the caption describes those results.
     private(set) var reconciledStartDate: Date?
@@ -493,8 +591,6 @@ final class ReconcileViewModel {
     private(set) var saverLinks: [String: SaverLink] = [:]
     /// The Up accounts whose shared-account question has been answered.
     private var sharedAccountAnsweredFor: Set<String> = []
-    /// Transfers already ticked once, so one the person unticks stays unticked.
-    private var autoSelectedTransferIDs: Set<String> = []
     /// When the OAuth token stops working; nil for a personal access token.
     private(set) var ynabTokenExpiresAt: Date?
     /// Renews the access token through the relay. Lives in the Keychain, never in `UserDefaults`.
@@ -525,6 +621,8 @@ final class ReconcileViewModel {
     private let tokenRelay: any YNABTokenRelaying
     /// The Face ID or passcode check before sending. Tests replace it; the app never does.
     private let confirmOwner: @MainActor () async throws -> Bool
+    /// The pause before reading YNAB a second time after an unclear answer. Tests skip it.
+    private let pause: @Sendable (Duration) async -> Void
     private let makeUpClient: @Sendable (String) -> any UpClientProtocol
     private let makeYNABClient: @Sendable (String) -> any YNABClientProtocol
     @ObservationIgnored private var refreshTask: Task<RefreshOutput, Error>?
@@ -540,6 +638,7 @@ final class ReconcileViewModel {
         authenticator: (any YNABAuthenticating)? = nil,
         tokenRelay: (any YNABTokenRelaying)? = nil,
         confirmOwner: (@MainActor () async throws -> Bool)? = nil,
+        pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         makeUpClient: (@Sendable (String) -> any UpClientProtocol)? = nil,
         makeYNABClient: (@Sendable (String) -> any YNABClientProtocol)? = nil,
         fixtureRefresh: (@MainActor () -> Void)? = nil,
@@ -562,6 +661,7 @@ final class ReconcileViewModel {
                 localizedReason: String(localized: "Confirm sending these transactions to YNAB")
             )
         }
+        self.pause = pause
         // Setup and the Settings pickers use these; refresh and send build their own clients.
         self.makeUpClient = makeUpClient ?? { token in
             // The App Review token uses built-in demo Up data and never calls Up.
@@ -652,7 +752,7 @@ final class ReconcileViewModel {
     /// Each Saver's balance in Up beside its YNAB account, from the last refresh.
     var saverBalances: [SaverBalance] {
         guard !isSampleMode, reconciliation != nil else { return [] }
-        let transfers = actionGroups.flatMap(\.rows).compactMap { row -> SaverTransferEffect? in
+        let transfers = entryRows.compactMap { row -> SaverTransferEffect? in
             guard case let .linked(ynabAccountID, _) = row.transfer else { return nil }
             return SaverTransferEffect(
                 ynabAccountID: ynabAccountID,
@@ -663,9 +763,10 @@ final class ReconcileViewModel {
         return SaverBalances.compare(directory: saverDirectory, transfers: transfers)
     }
 
-    var actionGroups: [ActionGroup] {
+    /// The engine's rows, one per entry: a covered purchase and its cover are still two.
+    private var entryGroups: [ActionGroup] {
         guard let reconciliation else { return [] }
-        let groups = [
+        return [
             ActionGroup(
                 id: .add,
                 title: "Enter in YNAB",
@@ -697,16 +798,55 @@ final class ReconcileViewModel {
                 subtotalCents: reconciliation.totals.queryTotalCents
             )
         ]
+    }
+
+    private var entryRows: [ActionRow] {
+        entryGroups.flatMap(\.rows)
+    }
+
+    /// The covers shown on a purchase's row, by the purchase's Up id.
+    private func covers(in rows: [ActionRow]) -> [String: CoverInfo] {
+        let pairs = CoveredPurchases.pairs(
+            rows: rows,
+            transactions: upTransactions,
+            pushedIDs: Set(pushedLog.keys)
+        )
+        return pairs.compactMapValues { coverID in
+            guard let row = rows.first(where: { $0.id == coverID }),
+                  case let .linked(accountID, accountName) = row.transfer else { return nil }
+            let saverID = transaction(upID: coverID)?.transferAccountID
+            return CoverInfo(
+                upID: coverID,
+                saverName: upAccounts.first { $0.id == saverID }?.displayName ?? accountName,
+                ynabAccountID: accountID,
+                ynabAccountName: accountName,
+                cents: row.balanceEffectCents
+            )
+        }
+    }
+
+    var actionGroups: [ActionGroup] {
+        let groups = entryGroups
+        guard !groups.isEmpty else { return [] }
+        let covers = self.covers(in: groups.flatMap(\.rows))
+        let pairedCoverIDs = Set(covers.values.map(\.upID))
         // Newest first; `sorted` keeps the engine's order for rows on the same day.
         let sentRows = groups.flatMap(\.rows).filter(isLocked).sorted { $0.date > $1.date }
         let pendingGroups = groups.map { group in
-            let rows = group.rows.filter { !isLocked($0) }.sorted { $0.date > $1.date }
+            let rows = group.rows
+                .filter { !isLocked($0) && !pairedCoverIDs.contains($0.id) }
+                .map { row in
+                    var row = row
+                    if row.kind == .add { row.cover = covers[row.id] }
+                    return row
+                }
+                .sorted { $0.date > $1.date }
             return ActionGroup(
                 id: group.id,
                 title: group.title,
                 explanation: group.explanation,
                 rows: rows,
-                subtotalCents: rows.reduce(0) { $0 + $1.balanceEffectCents }
+                subtotalCents: rows.reduce(0) { $0 + $1.totalEffectCents }
             )
         }
 
@@ -722,8 +862,9 @@ final class ReconcileViewModel {
         ]
     }
 
+    /// A covered purchase counts once.
     var selectedSendCount: Int {
-        selectedRowIDs.count
+        selectedRowIDs.subtracting(covers(in: entryRows).values.map(\.upID)).count
     }
 
     var hasRowsNeedingAction: Bool {
@@ -1506,14 +1647,21 @@ final class ReconcileViewModel {
         drafts[row.id] = draft
 
         if category == nil {
-            selectedRowIDs.remove(row.id)
+            selectedRowIDs.subtract(entryIDs(for: row))
         } else if wasCategoryRequired,
                   balanceWarning == nil,
                   !pushedLogNeedsReset,
                   row.isSendable,
                   !isLocked(row) {
-            selectedRowIDs.insert(row.id)
+            selectedRowIDs.formUnion(entryIDs(for: row))
         }
+    }
+
+    /// Looked up again, because a row on screen can be older than the last reconciliation.
+    private func entryIDs(for row: ActionRow) -> Set<String> {
+        var row = row
+        row.cover = row.kind == .add ? covers(in: entryRows)[row.id] : nil
+        return row.entryIDs
     }
 
     func selectedCategory(for row: ActionRow) -> YNABCategory? {
@@ -1550,9 +1698,9 @@ final class ReconcileViewModel {
         }
         guard isReadyToSend(row) else { return }
         if selectedRowIDs.contains(row.id) {
-            selectedRowIDs.remove(row.id)
+            selectedRowIDs.subtract(entryIDs(for: row))
         } else {
-            selectedRowIDs.insert(row.id)
+            selectedRowIDs.formUnion(entryIDs(for: row))
         }
     }
 
@@ -1592,7 +1740,6 @@ final class ReconcileViewModel {
             id: UUID(),
             prepared: prepared,
             selections: selections,
-            reconciliation: reconciliation,
             planID: settings.ynabPlanID,
             accountID: settings.ynabAccountID
         ) else {
@@ -1630,43 +1777,59 @@ final class ReconcileViewModel {
         id: UUID,
         prepared: PreparedSend,
         selections: [SendSelection],
-        reconciliation: Reconciliation,
         planID: String,
         accountID: String,
-        removed: [RemovedRow] = []
+        removed: [RemovedRow] = [],
+        mayHaveBeenSent: Bool = false
     ) -> SendReview? {
         guard let payloadData = try? prepared.request.encoded(),
               let payloadJSON = String(data: payloadData, encoding: .utf8) else { return nil }
-        let rows = zip(prepared.request.transactions, prepared.sourceIDs).map { transaction, ids in
+        let entries = zip(prepared.request.transactions, prepared.sourceIDs).map { transaction, ids in
             ReviewRow(
                 id: ids.joined(separator: ":"),
                 date: transaction.date,
                 payee: reviewTitle(for: transaction),
                 category: transaction.categoryID.map(categoryName) ?? "Transfer, no category",
-                cents: transaction.amount / 10
+                cents: transaction.amount / 10,
+                saverAccount: transferAccount(for: transaction).map {
+                    ReviewAccount(id: $0.id, name: $0.name)
+                }
             )
         }
-        let total = rows.reduce(0) { $0 + $1.cents }
-        let alreadyPushed = sendableRows
-            .filter(isLocked)
-            .reduce(0) { $0 + $1.balanceEffectCents }
+        let entryIDs = Set(entries.map(\.id))
+        let covers = self.covers(in: entryRows).filter {
+            entryIDs.contains($0.key) && entryIDs.contains($0.value.upID)
+        }
+        let pairedCoverIDs = Set(covers.values.map(\.upID))
+        let rows = entries.filter { !pairedCoverIDs.contains($0.id) }.map { entry in
+            var row = entry
+            row.coveredFrom = covers[entry.id]?.saverName
+            row.coverID = covers[entry.id]?.upID
+            return row
+        }
         return SendReview(
             id: id,
             rows: rows,
-            totalCents: total,
-            outstandingAfterCents: reconciliation.totals.gapCents - alreadyPushed - total,
             payloadJSON: payloadJSON,
             prepared: prepared,
             planID: planID,
             accountID: accountID,
+            entries: entries,
+            accountName: ynabAccounts.first { $0.id == accountID }?.name ?? ynabAccountName,
             selections: selections,
-            removed: removed
+            removed: removed,
+            mayHaveBeenSent: mayHaveBeenSent
         )
     }
 
+    private func transferAccount(for transaction: YNABCreateTransaction) -> YNABAccountSummary? {
+        guard let payeeID = transaction.payeeID else { return nil }
+        return ynabAccounts.first { $0.transferPayeeID == payeeID }
+    }
+
     private func reviewTitle(for transaction: YNABCreateTransaction) -> String {
-        guard let payeeID = transaction.payeeID else { return transaction.payeeName ?? "No payee" }
-        let account = ynabAccounts.first { $0.transferPayeeID == payeeID }?.name ?? "Saver"
+        guard transaction.payeeID != nil else { return transaction.payeeName ?? "No payee" }
+        let account = transferAccount(for: transaction)?.name ?? "Saver"
         return transaction.amount < 0 ? "Transfer to \(account)" : "Transfer from \(account)"
     }
 
@@ -1682,8 +1845,6 @@ final class ReconcileViewModel {
             sendResultMessage = Self.signInRequiredMessage
             return
         }
-        // An earlier attempt may have reached YNAB; a failed check can't rule that out.
-        let mayHaveSent = sendResultMessage == Self.maybeSentMessage
         sendResultMessage = nil
         isSending = true
         isCheckingYNAB = true
@@ -1724,41 +1885,130 @@ final class ReconcileViewModel {
         } catch {
             sendResultMessage = sendFailureMessage(
                 for: error,
-                otherwise: mayHaveSent ? Self.maybeSentMessage : Self.checkFailedMessage
+                // An earlier attempt may have reached YNAB; a failed check can't rule that out.
+                otherwise: review.mayHaveBeenSent ? Self.maybeSentMessage : Self.checkFailedMessage
             )
             return
         }
         isCheckingYNAB = false
 
+        let isClearSuccess: Bool
         do {
             let createdIDs = try await client.createTransactions(
                 planID: review.planID,
                 request: review.prepared.request
             )
-            guard createdIDs.count == review.prepared.request.transactions.count else {
+            isClearSuccess = createdIDs.count == review.prepared.request.transactions.count
+        } catch where Self.wasRefused(error) {
+            sendResultMessage = sendFailureMessage(for: error, otherwise: Self.nothingSentMessage)
+            return
+        } catch {
+            isClearSuccess = false
+        }
+
+        // The create is never repeated here. Reading YNAB again shows what it did.
+        isCheckingYNAB = true
+        if isClearSuccess {
+            // Logged before reading, so nothing that happens next can lose it.
+            guard logAsSent(review) else { return }
+            var reading = await readYNABAgain(for: review, with: client)
+            if let first = reading, arrivedCount(of: review, in: first) < review.selections.count {
+                await pause(.seconds(3))
+                reading = await readYNABAgain(for: review, with: client) ?? first
+            }
+            closeReview(installing: reading)
+        } else {
+            self.review?.mayHaveBeenSent = true
+            await resolveUnclearSend(of: review, with: client)
+        }
+    }
+
+    /// Finds out what an unclear answer to the create meant.
+    private func resolveUnclearSend(of review: SendReview, with client: YNABClient) async {
+        for attempt in 1...2 {
+            if attempt > 1 { await pause(.seconds(3)) }
+            guard let reading = await readYNABAgain(for: review, with: client) else {
                 sendResultMessage = Self.maybeSentMessage
                 return
             }
-        } catch {
-            sendResultMessage = sendFailureMessage(
-                for: error,
-                otherwise: Self.wasRefused(error) ? Self.nothingSentMessage : Self.maybeSentMessage
-            )
-            return
+            let arrived = arrivedCount(of: review, in: reading)
+            if arrived == review.selections.count {
+                guard logAsSent(review) else { return }
+                closeReview(installing: reading)
+                return
+            }
+            if arrived > 0 {
+                install(reading, accountID: review.accountID)
+                var sent = review
+                sent.mayHaveBeenSent = true
+                replaceReview(sent)
+                return
+            }
         }
+        sendResultMessage = Self.notInYNABYetMessage
+    }
 
+    /// Nil when either list can't be read.
+    private func readYNABAgain(for review: SendReview, with client: YNABClient) async -> YNABReading? {
+        let since = localDate(from: resultsStartDate ?? settings.startDate)
+        async let transactions = client.fetchTransactions(
+            planID: review.planID,
+            accountID: review.accountID,
+            since: since
+        )
+        async let accounts = client.fetchAccounts(planID: review.planID)
+        do {
+            return try await YNABReading(transactions: transactions, accounts: accounts)
+        } catch {
+            return nil
+        }
+    }
+
+    /// How many of the entries sent are matched in what YNAB holds now.
+    private func arrivedCount(of review: SendReview, in reading: YNABReading) -> Int {
+        let result = Reconciler().reconcile(
+            up: upTransactions,
+            ynab: reading.transactions,
+            parameters: reconciliationParameters
+        )
+        return review.selections.count { removalReason(rowID: $0.rowID, in: result) == .alreadyInYNAB }
+    }
+
+    /// Shows what YNAB holds after a send. Up wasn't read, so its side and the time of the last
+    /// refresh stay as they are.
+    private func install(_ reading: YNABReading, accountID: String) {
+        ynabTransactions = reading.transactions
+        ynabAccounts = reading.accounts
+        if let balances = accountBalances,
+           let account = reading.accounts.first(where: { $0.id == accountID }) {
+            accountBalances = AccountBalances(upCents: balances.upCents, ynabCents: account.balanceCents)
+        }
+        reconcile()
+    }
+
+    /// False when the log can't be saved; the review then stays open and says so.
+    private func logAsSent(_ review: SendReview) -> Bool {
         let timestamp = Date()
         for id in review.prepared.sourceIDs.flatMap({ $0 }) {
             pushedLog[id] = timestamp
         }
         do {
             try pushedLogStorage.save(pushedLog)
-            selectedRowIDs.removeAll()
-            self.review = nil
-            statusMessage = nil
+            return true
         } catch {
             sendResultMessage = "YNAB accepted the transactions, but duplicate protection could not be saved. Do not send them again."
+            return false
         }
+    }
+
+    private func closeReview(installing reading: YNABReading?) {
+        selectedRowIDs.removeAll()
+        if let reading, let review {
+            install(reading, accountID: review.accountID)
+        }
+        review = nil
+        statusMessage = nil
+        completedSendCount += 1
     }
 
     /// Reconciles the Up transactions in memory against what YNAB holds now. True when the
@@ -1780,33 +2030,69 @@ final class ReconcileViewModel {
 
         ynabTransactions = latest
         installReconciliation(result)
+        replaceReview(review)
+        return false
+    }
+
+    /// Replaces the review by one without the rows that can't be sent any more, from the results
+    /// just installed.
+    private func replaceReview(_ review: SendReview) {
+        guard let reconciliation else { return }
         if let balanceWarning {
             sendResultMessage = balanceWarning
-            return false
+            return
         }
+        let prepared = preparedSend(
+            for: review.selections,
+            reconciliation: reconciliation,
+            accountID: review.accountID
+        )
         // A row's id is the last of its Up ids: its own, or the repayment of a shared cost.
         let stillSendable = Set(prepared.sourceIDs.compactMap(\.last))
-        let gone = zip(review.selections, review.rows).filter { !stillSendable.contains($0.0.rowID) }
-        let removed = gone.map { selection, row in
-            RemovedRow(row: row, reason: removalReason(rowID: selection.rowID, in: result))
+        var reasons: [String: RemovedRow.Reason] = [:]
+        for (selection, entry) in zip(review.selections, review.entries)
+        where !stillSendable.contains(selection.rowID) {
+            reasons[entry.id] = removalReason(rowID: selection.rowID, in: reconciliation)
         }
+        let removed = Self.removedRows(from: review, reasons: reasons)
         guard let updated = makeReview(
             id: review.id,
             prepared: prepared,
             selections: review.selections.filter { stillSendable.contains($0.rowID) },
-            reconciliation: result,
             planID: review.planID,
             accountID: review.accountID,
-            removed: review.removed + removed
+            removed: review.removed + removed,
+            mayHaveBeenSent: review.mayHaveBeenSent
         ) else {
-            sendResultMessage = Self.checkFailedMessage
-            return false
+            sendResultMessage = review.mayHaveBeenSent ? Self.maybeSentMessage : Self.checkFailedMessage
+            return
         }
         self.review = updated
         if removed.isEmpty {
-            sendResultMessage = "These changed after YNAB was checked. Nothing was sent. Check them and send again."
+            let nothingSent = review.mayHaveBeenSent ? "" : " Nothing was sent."
+            sendResultMessage = "These changed after YNAB was checked.\(nothingSent) Check them and send again."
         }
-        return false
+    }
+
+    /// The rows taken out, by entry id. A covered purchase stays one row only when both halves
+    /// went for the same reason; otherwise each half is an ordinary row.
+    private static func removedRows(
+        from review: SendReview,
+        reasons: [String: RemovedRow.Reason]
+    ) -> [RemovedRow] {
+        review.rows.flatMap { row -> [RemovedRow] in
+            let halves = [row.id, row.coverID].compactMap { id in review.entries.first { $0.id == id } }
+            let gone = halves.compactMap { half in reasons[half.id].map { RemovedRow(row: half, reason: $0) } }
+            if gone.count == halves.count, let reason = gone.first?.reason,
+               gone.allSatisfy({ $0.reason == reason }) {
+                return [RemovedRow(row: row, reason: reason)]
+            }
+            return gone.map { removed in
+                var removed = removed
+                removed.otherHalfID = halves.first { $0.id != removed.id && reasons[$0.id] == nil }?.id
+                return removed
+            }
+        }
     }
 
     private func removalReason(rowID: String, in result: Reconciliation) -> RemovedRow.Reason {
@@ -1839,7 +2125,8 @@ final class ReconcileViewModel {
     /// True when YNAB certainly saved nothing: it refused the request, or never got it.
     private static func wasRefused(_ error: Error) -> Bool {
         switch error {
-        case NetworkError.clientFailure, NetworkError.rateLimited, NetworkError.invalidURL:
+        case NetworkError.clientFailure, NetworkError.rateLimited, NetworkError.invalidURL,
+             NetworkError.invalidToken, NetworkError.wrongPlanOrAccount:
             return true
         case let error as URLError:
             let neverConnected: [URLError.Code] = [
@@ -2057,18 +2344,21 @@ final class ReconcileViewModel {
             : "The action totals do not equal the Up–YNAB difference. Do not send anything."
         if result.totals.identityHolds {
             selectedRowIDs.formIntersection(Set(sendableRows.filter(isReadyToSend).map(\.id)))
-            selectNewTransfers()
+            tickCoversWithTheirPurchases()
         } else {
             selectedRowIDs.removeAll()
         }
     }
 
-    /// A linked transfer has nothing to fill in, so it is ticked the first time it appears.
-    private func selectNewTransfers() {
-        guard !pushedLogNeedsReset else { return }
-        let transferIDs = Set(sendableRows.filter { $0.transfer != nil && !isLocked($0) }.map(\.id))
-        selectedRowIDs.formUnion(transferIDs.subtracting(autoSelectedTransferIDs))
-        autoSelectedTransferIDs = transferIDs
+    /// A covered purchase is one row with one tick, and the purchase decides it.
+    private func tickCoversWithTheirPurchases() {
+        for (purchaseID, cover) in covers(in: entryRows) {
+            if selectedRowIDs.contains(purchaseID) {
+                selectedRowIDs.insert(cover.upID)
+            } else {
+                selectedRowIDs.remove(cover.upID)
+            }
+        }
     }
 
     private func addRow(_ action: AddAction) -> ActionRow? {
@@ -2252,7 +2542,7 @@ final class ReconcileViewModel {
     }
 
     private var sendableRows: [ActionRow] {
-        actionGroups.flatMap(\.rows).filter(\.isSendable)
+        entryGroups.flatMap { $0.rows.sorted { $0.date > $1.date } }.filter(\.isSendable)
     }
 
     private func sourceIDs(for row: ActionRow) -> [String] {

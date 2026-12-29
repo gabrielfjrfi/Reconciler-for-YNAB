@@ -442,6 +442,30 @@ struct NetworkingTests {
         #expect(sent.httpBody == expectedBody)
     }
 
+    @Test("A transfer's repeated id is returned once, in order")
+    func createReturnsEachIDOnce() async throws {
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+        let date = try LocalDate(isoDate: "2026-09-14")
+        let purchase = YNABCreateTransaction(
+            accountID: "account", date: date, amount: -62_400, payeeName: "Market", categoryID: "groceries", cleared: "cleared"
+        )
+        let transfer = YNABCreateTransaction(
+            accountID: "account", date: date, amount: 62_400, transferPayeeID: "payee", cleared: "cleared"
+        )
+
+        FakeURLProtocol.configure { _, _ in
+            .init(status: 201, data: Data(#"{"data":{"transaction_ids":["a","a"]}}"#.utf8))
+        }
+        let one = try await client.createTransactions(planID: "plan", request: .init(transactions: [transfer]))
+        #expect(one == ["a"])
+
+        FakeURLProtocol.configure { _, _ in
+            .init(status: 201, data: Data(#"{"data":{"transaction_ids":["a","b","b"]}}"#.utf8))
+        }
+        let two = try await client.createTransactions(planID: "plan", request: .init(transactions: [purchase, transfer]))
+        #expect(two == ["a", "b"])
+    }
+
     @Test("Up ping succeeds on 200 and maps 401 to invalidToken")
     func upPing() async throws {
         FakeURLProtocol.configure { _, _ in .init(status: 200, data: Data(#"{"meta":{"id":"x","statusEmoji":"⚡️"}}"#.utf8)) }

@@ -177,6 +177,8 @@ public struct YNABClient: YNABClientProtocol, Sendable {
         return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
+    /// The ids of the entries created, each one once, in order of first appearance. YNAB lists a
+    /// transfer's id twice in `transaction_ids`, so the raw list can be longer than the request.
     public func createTransactions(
         planID: String,
         request: YNABCreateRequest
@@ -193,7 +195,8 @@ public struct YNABClient: YNABClientProtocol, Sendable {
             body: body
         )
         let response: CreateResponse = try decode(data)
-        return response.data.transactionIDs
+        var seen: Set<String> = []
+        return response.data.transactionIDs.filter { seen.insert($0).inserted }
     }
 
     /// Every plan, from `/plans` or, on a 404, `/budgets`. Not cached.

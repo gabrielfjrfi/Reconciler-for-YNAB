@@ -399,6 +399,74 @@ struct RemovedRow: Identifiable, Equatable {
     }
 }
 
+/// What an unclear answer from YNAB left in doubt: the entries sent, and what YNAB held before.
+/// Matching can't tell whether an entry is the one just sent or an equal one, but an entry that
+/// wasn't there before the first attempt can.
+struct UnresolvedSend {
+    struct Entry {
+        /// The Up transactions behind the entry.
+        let sourceIDs: [String]
+        let transaction: YNABCreateTransaction
+        /// For a transfer, the YNAB account on the other side.
+        let transferAccountID: String?
+        /// Entries that can't be this one: there before its first attempt, or another one sent.
+        var knownYNABIDs: Set<String>
+
+        func fits(_ found: YNABTransaction) -> Bool {
+            guard !knownYNABIDs.contains(found.id),
+                  found.date == transaction.date,
+                  found.milliunits == transaction.amount else { return false }
+            if transaction.payeeID != nil {
+                return transferAccountID != nil && found.transferAccountID == transferAccountID
+            }
+            return found.categoryID == transaction.categoryID
+        }
+    }
+
+    let planID: String
+    let accountID: String
+    private(set) var entries: [Entry] = []
+
+    init(planID: String, accountID: String) {
+        self.planID = planID
+        self.accountID = accountID
+    }
+
+    /// A repeated attempt keeps the entry of the first one, with what YNAB held before it.
+    mutating func add(_ entry: Entry) {
+        guard !entries.contains(where: {
+            $0.sourceIDs == entry.sourceIDs && $0.transaction == entry.transaction
+        }) else { return }
+        entries.append(entry)
+    }
+
+    /// Takes out the entries YNAB holds now and returns their Up ids. One to one: an equal payee
+    /// goes first, then the YNAB id.
+    mutating func takeArrivals(in ynab: [YNABTransaction]) -> Set<String> {
+        var possible: [(otherPayee: Int, ynabID: String, index: Int)] = []
+        for (index, entry) in entries.enumerated() {
+            for found in ynab where entry.fits(found) {
+                let samePayee = found.payeeName == entry.transaction.payeeName
+                possible.append((samePayee ? 0 : 1, found.id, index))
+            }
+        }
+        var arrivedUpIDs: Set<String> = []
+        var usedYNABIDs: Set<String> = []
+        for pair in possible.sorted(by: <) {
+            let sourceIDs = entries[pair.index].sourceIDs
+            guard !usedYNABIDs.contains(pair.ynabID),
+                  arrivedUpIDs.isDisjoint(with: sourceIDs) else { continue }
+            usedYNABIDs.insert(pair.ynabID)
+            arrivedUpIDs.formUnion(sourceIDs)
+        }
+        entries.removeAll { !arrivedUpIDs.isDisjoint(with: $0.sourceIDs) }
+        for index in entries.indices {
+            entries[index].knownYNABIDs.formUnion(usedYNABIDs)
+        }
+        return arrivedUpIDs
+    }
+}
+
 enum YNABSignInState: Equatable {
     case signedOut
     /// `expiresAt` is nil for a personal access token entered in a Debug build. With a refresh
@@ -532,6 +600,8 @@ final class ReconcileViewModel {
     nonisolated static let maybeSentMessage = "YNAB may have received these. Tap Send to check again: anything already there won't be sent twice."
     nonisolated static let notInYNABYetMessage = "YNAB doesn't show these yet. Tap Send to try again: the app checks first."
 
+    nonisolated static let logNotSavedMessage = "YNAB accepted the transactions, but duplicate protection could not be saved. Do not send them again."
+
     private enum DefaultsKey {
         static let startDate = "reconcileStartDate"
         static let partners = "splitPartnerHandles"
@@ -611,6 +681,8 @@ final class ReconcileViewModel {
     /// How each payee is usually categorised. Never reaches the engine.
     private(set) var categoryHabits = CategoryHabits.none
     private var splitDecisions: [String: SplitDecision] = [:]
+    /// The entries of an unclear send that YNAB hasn't shown yet. In memory only.
+    @ObservationIgnored private var unresolvedSend: UnresolvedSend?
     private let defaults: UserDefaults
     private let credentials: any CredentialStore
     private let accountSettings: AccountSettingsStore
@@ -1231,6 +1303,7 @@ final class ReconcileViewModel {
             setName(isAll ? nil : option.name, key: DefaultsKey.upAccountName)
             defaults.set(true, forKey: DefaultsKey.setupUpAccountChosen)
         }
+        forgetUnresolvedSendOfAnotherAccount()
     }
 
     /// Saver links and the YNAB account list belong to one plan.
@@ -1442,6 +1515,8 @@ final class ReconcileViewModel {
             do {
                 let output = try await task.value
                 guard refreshID == operationID else { return }
+                // Something sent earlier may have arrived. Logged before the results are shown.
+                let isLogSaved = logArrivals(in: output.ynab, planID: planID, accountID: accountID) != nil
                 upTransactions = output.up
                 ynabTransactions = output.ynab
                 categories = output.categories.groups
@@ -1451,12 +1526,17 @@ final class ReconcileViewModel {
                 ynabAccounts = output.ynabAccounts
                 accountBalances = output.accountBalances
                 learnCategories(from: output.history)
-                installReconciliation(output.reconciliation)
+                if parameters.sentIDs == reconciliationParameters.sentIDs {
+                    installReconciliation(output.reconciliation)
+                } else {
+                    // The log changed after the refresh started.
+                    reconcile()
+                }
                 lastRefreshDate = Date()
                 reconciledStartDate = startDate
                 resultsStartDate = startDate
                 defaults.set(lastRefreshDate, forKey: DefaultsKey.lastRefresh)
-                statusMessage = nil
+                statusMessage = isLogSaved ? nil : Self.logNotSavedMessage
             } catch is CancellationError {
                 statusMessage = nil
             } catch RefreshFailure.ynabUnauthorized where mayRenew && hasYNABRefreshToken {
@@ -1533,6 +1613,7 @@ final class ReconcileViewModel {
             if settings.upAccountID != (accountSettings.upAccountID ?? "") {
                 setName(nil, key: DefaultsKey.upAccountName)
             }
+            forgetUnresolvedSendOfAnotherAccount()
             accountSettings.ynabPlanID = settings.ynabPlanID.nilIfEmpty
             accountSettings.ynabAccountID = settings.ynabAccountID.nilIfEmpty
             accountSettings.upAccountID = settings.upAccountID.nilIfEmpty
@@ -1874,14 +1955,18 @@ final class ReconcileViewModel {
         }
 
         let client = YNABClient(token: ynabToken, httpClient: RetryingHTTPClient(transport: transport))
-        // Someone else may have entered these since the last refresh.
+        // Someone else may have entered these since the last refresh, or an earlier send may have
+        // arrived late.
+        let ynabIDsBefore: Set<String>
         do {
             let latest = try await client.fetchTransactions(
                 planID: review.planID,
                 accountID: review.accountID,
                 since: localDate(from: resultsStartDate ?? settings.startDate)
             )
-            guard isStillCurrent(review, against: latest) else { return }
+            guard logArrivals(in: latest, planID: review.planID, accountID: review.accountID) != nil,
+                  isStillCurrent(review, against: latest) else { return }
+            ynabIDsBefore = Set(latest.map(\.id))
         } catch {
             sendResultMessage = sendFailureMessage(
                 for: error,
@@ -1900,6 +1985,8 @@ final class ReconcileViewModel {
             )
             isClearSuccess = createdIDs.count == review.prepared.request.transactions.count
         } catch where Self.wasRefused(error) {
+            // Without a connection YNAB refused nothing, so an earlier send stays in doubt.
+            if !(error is URLError) { unresolvedSend = nil }
             sendResultMessage = sendFailureMessage(for: error, otherwise: Self.nothingSentMessage)
             return
         } catch {
@@ -1909,8 +1996,9 @@ final class ReconcileViewModel {
         // The create is never repeated here. Reading YNAB again shows what it did.
         isCheckingYNAB = true
         if isClearSuccess {
+            unresolvedSend = nil
             // Logged before reading, so nothing that happens next can lose it.
-            guard logAsSent(review) else { return }
+            guard logAsSent(review.prepared.sourceIDs.flatMap { $0 }) else { return }
             var reading = await readYNABAgain(for: review, with: client)
             if let first = reading, arrivedCount(of: review, in: first) < review.selections.count {
                 await pause(.seconds(3))
@@ -1919,6 +2007,7 @@ final class ReconcileViewModel {
             closeReview(installing: reading)
         } else {
             self.review?.mayHaveBeenSent = true
+            keepUnresolved(review, ynabIDsBefore: ynabIDsBefore)
             await resolveUnclearSend(of: review, with: client)
         }
     }
@@ -1931,13 +2020,17 @@ final class ReconcileViewModel {
                 sendResultMessage = Self.maybeSentMessage
                 return
             }
-            let arrived = arrivedCount(of: review, in: reading)
-            if arrived == review.selections.count {
-                guard logAsSent(review) else { return }
+            guard let arrived = logArrivals(
+                in: reading.transactions,
+                planID: review.planID,
+                accountID: review.accountID
+            ) else { return }
+            let arrivedCount = review.prepared.sourceIDs.count { arrived.isSuperset(of: $0) }
+            if arrivedCount == review.prepared.sourceIDs.count {
                 closeReview(installing: reading)
                 return
             }
-            if arrived > 0 {
+            if arrivedCount > 0 {
                 install(reading, accountID: review.accountID)
                 var sent = review
                 sent.mayHaveBeenSent = true
@@ -1946,6 +2039,37 @@ final class ReconcileViewModel {
             }
         }
         sendResultMessage = Self.notInYNABYetMessage
+    }
+
+    private func keepUnresolved(_ review: SendReview, ynabIDsBefore: Set<String>) {
+        var unresolved = unresolvedSend ?? UnresolvedSend(planID: review.planID, accountID: review.accountID)
+        for (transaction, sourceIDs) in zip(review.prepared.request.transactions, review.prepared.sourceIDs) {
+            unresolved.add(.init(
+                sourceIDs: sourceIDs,
+                transaction: transaction,
+                transferAccountID: transferAccount(for: transaction)?.id,
+                knownYNABIDs: ynabIDsBefore
+            ))
+        }
+        unresolvedSend = unresolved
+    }
+
+    /// Logs as sent what YNAB holds now of an earlier unclear send, and returns its Up ids. Nil
+    /// when the log can't be saved.
+    private func logArrivals(in ynab: [YNABTransaction], planID: String, accountID: String) -> Set<String>? {
+        guard var unresolved = unresolvedSend,
+              unresolved.planID == planID, unresolved.accountID == accountID else { return [] }
+        let arrived = unresolved.takeArrivals(in: ynab)
+        guard !arrived.isEmpty else { return [] }
+        unresolvedSend = unresolved.entries.isEmpty ? nil : unresolved
+        return logAsSent(arrived) ? arrived : nil
+    }
+
+    private func forgetUnresolvedSendOfAnotherAccount() {
+        guard let unresolvedSend,
+              unresolvedSend.planID != settings.ynabPlanID
+                || unresolvedSend.accountID != settings.ynabAccountID else { return }
+        self.unresolvedSend = nil
     }
 
     /// Nil when either list can't be read.
@@ -1964,7 +2088,7 @@ final class ReconcileViewModel {
         }
     }
 
-    /// How many of the entries sent are matched in what YNAB holds now.
+    /// How many of the entries of a clear success are matched in what YNAB holds now.
     private func arrivedCount(of review: SendReview, in reading: YNABReading) -> Int {
         let result = Reconciler().reconcile(
             up: upTransactions,
@@ -1987,16 +2111,16 @@ final class ReconcileViewModel {
     }
 
     /// False when the log can't be saved; the review then stays open and says so.
-    private func logAsSent(_ review: SendReview) -> Bool {
+    private func logAsSent(_ upIDs: some Sequence<String>) -> Bool {
         let timestamp = Date()
-        for id in review.prepared.sourceIDs.flatMap({ $0 }) {
+        for id in upIDs {
             pushedLog[id] = timestamp
         }
         do {
             try pushedLogStorage.save(pushedLog)
             return true
         } catch {
-            sendResultMessage = "YNAB accepted the transactions, but duplicate protection could not be saved. Do not send them again."
+            sendResultMessage = Self.logNotSavedMessage
             return false
         }
     }
@@ -2052,7 +2176,10 @@ final class ReconcileViewModel {
         var reasons: [String: RemovedRow.Reason] = [:]
         for (selection, entry) in zip(review.selections, review.entries)
         where !stillSendable.contains(selection.rowID) {
-            reasons[entry.id] = removalReason(rowID: selection.rowID, in: reconciliation)
+            // Logged since the review was made: it arrived, whatever it is matched to.
+            reasons[entry.id] = pushedLog[selection.rowID] != nil
+                ? .alreadyInYNAB
+                : removalReason(rowID: selection.rowID, in: reconciliation)
         }
         let removed = Self.removedRows(from: review, reasons: reasons)
         guard let updated = makeReview(
@@ -2190,7 +2317,8 @@ final class ReconcileViewModel {
             splitDecisions: splitDecisions,
             sharedAccount: settings.sharedAccount,
             transferLinks: saverDirectory.transferLinks,
-            unlinkedSavers: Set(saverDirectory.unlinkedSavers.map(\.id))
+            unlinkedSavers: Set(saverDirectory.unlinkedSavers.map(\.id)),
+            sentIDs: Set(pushedLog.keys)
         )
     }
 

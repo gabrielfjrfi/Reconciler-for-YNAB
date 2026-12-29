@@ -32,6 +32,7 @@ struct ContentView: View {
                 linked: arguments.contains("-FixtureSaverLinks"),
                 alreadyInYNAB: arguments.contains("-FixtureAlreadyInYNAB"),
                 coveredPurchase: arguments.contains("-FixtureCoveredPurchase"),
+                twinPurchases: arguments.contains("-FixtureTwinPurchases"),
                 sendUnclear: arguments.contains("-FixtureSendUnclear")
             ))
             return

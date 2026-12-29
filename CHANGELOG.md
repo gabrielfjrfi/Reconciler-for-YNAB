@@ -6,6 +6,10 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- Fixed: after sending one of two equal purchases from the same day, the other
+  one could leave the list without being entered. [030]
+- After an unclear answer from YNAB, the app recognises entries that arrive
+  late, so an equal purchase isn't sent twice. [030]
 - A purchase covered from a Saver is one entry: one row, one tick and one line
   in the review, with "Covered from" and the Saver's name. [029]
 - After sending, the app checks YNAB by itself and returns to the main screen

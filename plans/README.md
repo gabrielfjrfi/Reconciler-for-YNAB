@@ -23,7 +23,9 @@ code looks the way it does stays next to the code.
   `-FakeSetupData` (with `-ResetFakeSetup`) for guided setup;
   `-FixtureSharedAccount` (a joint Up account with Savers), with
   `-FixtureSaverLinks` (Shared account on, three Savers linked) and
-  `-FixtureAlreadyInYNAB` (the check before sending finds one entry).
+  `-FixtureAlreadyInYNAB` (the check before sending finds one entry) or, from
+  plan 029, `-FixtureCoveredPurchase` (a purchase covered from a Saver), with
+  `-FixtureSendUnclear` (YNAB saves a send but answers 500).
 - **Real data:** the owner runs `scripts/report.sh [--since YYYY-MM-DD]` and
   the coordinator reads `reports/<latest>/report.txt` (gitignored, never
   committed).

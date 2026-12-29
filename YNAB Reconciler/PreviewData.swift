@@ -204,8 +204,6 @@ extension SendReview {
                     cents: -415
                 )
             ],
-            totalCents: -415,
-            outstandingAfterCents: -1_200,
             payloadJSON: String(data: try! request.encoded(), encoding: .utf8)!,
             prepared: prepared
         )

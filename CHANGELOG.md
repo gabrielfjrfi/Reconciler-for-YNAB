@@ -6,6 +6,16 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- A purchase covered from a Saver is one entry: one row, one tick and one line
+  in the review, with "Covered from" and the Saver's name. [029]
+- After sending, the app checks YNAB by itself and returns to the main screen
+  with the new balances and whatever is left to sort. [029]
+- Fixed: sending a transfer said "YNAB may have received these" although YNAB
+  had saved it. [029]
+- Savers have their own section, and one that doesn't match says by how much:
+  "Differs by -$62.40". [029]
+- The review shows what each YNAB account will move by, next to Send. Transfers
+  are no longer ticked for you. [029]
 - The category card shows every group with categories in use, including those
   YNAB marks as internal or hidden. [028, 028b]
 - The balances card and the "No gap" line say "2Up" when the chosen account is

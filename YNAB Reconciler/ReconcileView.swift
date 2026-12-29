@@ -8,6 +8,7 @@ struct ReconcileView: View {
     var exitSampleMode: () -> Void = {}
     @State private var celebrationID: UUID?
     @State private var listHeight: CGFloat = 0
+    private static let balancesID = "balances"
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Before the first refresh there is nothing to review and no title to give.
@@ -31,6 +32,17 @@ struct ReconcileView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            content
+                .onChange(of: model.completedSendCount) {
+                    // The balances are what the person sees first after a send.
+                    withAnimation { proxy.scrollTo(Self.balancesID, anchor: .top) }
+                    if model.hasNoDiscrepancies { celebrationID = UUID() }
+                }
+        }
+    }
+
+    private var content: some View {
         NavigationStack {
             List {
                 if model.isSampleMode {
@@ -52,9 +64,21 @@ struct ReconcileView: View {
                             accountBalances: model.accountBalances,
                             isJointUpAccount: model.isJointUpAccount
                         )
-                        SaverBalanceRows(summary: SaverSummary(model.saverBalances), model: model)
+                        .id(Self.balancesID)
                     }
                     .listRowBackground(AppTheme.featureCard.opacity(0.98))
+                    let savers = SaverSummary(model.saverBalances)
+                    if !savers.isEmpty {
+                        Section {
+                            SaverBalanceRows(summary: savers, model: model)
+                        } header: {
+                            if !savers.attention.isEmpty {
+                                Text("Savers")
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                        }
+                        .listRowBackground(AppTheme.featureCard.opacity(0.98))
+                    }
                     if let question = model.sharedAccountQuestion {
                         Section {
                             SharedAccountCard(question: question) { apply in
@@ -299,7 +323,7 @@ private struct SharedAccountCard: View {
     }
 }
 
-/// The Savers, under the balances they belong with: one line while they all match, and a line of
+/// The Savers, in a section under the balances: one line while they all match, and a line of
 /// its own for each one that doesn't. Information only: nothing here is sent.
 private struct SaverBalanceRows: View {
     let summary: SaverSummary
@@ -364,14 +388,10 @@ private struct SaverBalanceRow: View {
         switch balance.status {
         case .matches:
             ("Matches", "checkmark", .green)
-        case let .matchesAfterTransfers(count):
-            ("Matches after \(count) \(count == 1 ? "transfer" : "transfers")", "arrow.left.arrow.right", AppTheme.accent)
         case .matchesAfterRefresh:
             ("Matches after the next refresh", "arrow.left.arrow.right", AppTheme.accent)
-        case let .moreInUp(cents):
-            ("\(Money(cents: cents).dollars) more in Up", nil, .orange)
-        case let .moreInYNAB(cents):
-            ("\(Money(cents: cents).dollars) more in YNAB", nil, .orange)
+        case let .differs(cents):
+            ("Differs by \(Money(cents: cents).dollarsInText)", nil, .orange)
         case .unlinked:
             ("Link Saver", nil, .orange)
         }
@@ -1093,6 +1113,23 @@ private struct SendSelectionButton: View {
     }
 }
 
+/// Under a purchase that was covered from a Saver, in the list and in the review.
+struct CoveredFromLabel: View {
+    let saverName: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: "arrow.left.arrow.right")
+                .imageScale(.small)
+                .accessibilityHidden(true)
+            Text("Covered from \(saverName)")
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+    }
+}
+
 /// An entry: its name and category on the left, its amount and date on the right.
 private struct ActionRowLabel: View {
     enum Line {
@@ -1132,6 +1169,9 @@ private struct ActionRowLabel: View {
                     .font(.subheadline)
                     .lineLimit(isLargeText ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
+                if let cover = row.cover {
+                    CoveredFromLabel(saverName: cover.saverName)
+                }
                 if let amend = row.amend {
                     Text(amend.shortInstruction)
                         .font(.subheadline)
@@ -1158,7 +1198,7 @@ private struct ActionRowLabel: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            [row.title, spokenLine, row.amend?.shortInstruction, row.date.entryText()]
+            [row.title, spokenLine, row.cover.map { "Covered from \($0.saverName)" }, row.amend?.shortInstruction, row.date.entryText()]
                 .compactMap { $0 }
                 .joined(separator: ", ")
         )
@@ -1213,6 +1253,10 @@ private struct ActionRowLabel: View {
 
 #Preview("Reconcile · Savers") {
     ReconcileView(model: .sharedAccountLaunch(linked: true))
+}
+
+#Preview("Reconcile · Covered purchase") {
+    ReconcileView(model: .sharedAccountLaunch(linked: true, coveredPurchase: true))
 }
 
 #Preview("Reconcile · Savers · AX5") {

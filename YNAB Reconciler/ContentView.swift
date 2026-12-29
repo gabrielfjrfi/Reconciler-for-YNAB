@@ -30,7 +30,9 @@ struct ContentView: View {
         if arguments.contains("-FixtureSharedAccount") {
             _model = State(initialValue: .sharedAccountLaunch(
                 linked: arguments.contains("-FixtureSaverLinks"),
-                alreadyInYNAB: arguments.contains("-FixtureAlreadyInYNAB")
+                alreadyInYNAB: arguments.contains("-FixtureAlreadyInYNAB"),
+                coveredPurchase: arguments.contains("-FixtureCoveredPurchase"),
+                sendUnclear: arguments.contains("-FixtureSendUnclear")
             ))
             return
         }

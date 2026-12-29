@@ -30,10 +30,14 @@ struct RowDetailView: View {
         }
     }
 
+    private var everydayAccountName: String {
+        model.saverDirectory.ynabAccountName(id: model.settings.ynabAccountID)
+            ?? model.selectionDisplayName(for: .ynabAccount)
+    }
+
     /// A linked Saver move has nothing to edit: YNAB needs only the two accounts.
     private func transferForm(accountName: String) -> some View {
-        let everyday = model.saverDirectory.ynabAccountName(id: model.settings.ynabAccountID)
-            ?? model.selectionDisplayName(for: .ynabAccount)
+        let everyday = everydayAccountName
         let isOut = row.balanceEffectCents < 0
         return Form {
             Group {
@@ -219,6 +223,20 @@ struct RowDetailView: View {
                     .accessibilityHint("Choose a category from the YNAB category list")
                 } footer: {
                     Text("A category must be selected from YNAB. Typed category names are not accepted.")
+                }
+
+                if let cover = row.cover {
+                    Section {
+                        LabeledContent("From", value: cover.ynabAccountName)
+                        LabeledContent("To", value: everydayAccountName)
+                        LabeledContent("Amount") {
+                            Text(verbatim: Money(cents: cover.cents).dollars)
+                        }
+                    } header: {
+                        Text("Covered from a Saver")
+                    } footer: {
+                        Text("This is sent to YNAB with the purchase, as a transfer.")
+                    }
                 }
             }
             .appCardRows()

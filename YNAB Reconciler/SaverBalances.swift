@@ -5,13 +5,10 @@ import Networking
 nonisolated struct SaverBalance: Identifiable, Equatable, Sendable {
     enum Status: Equatable, Sendable {
         case matches
-        /// Transfers not sent yet explain the whole difference.
-        case matchesAfterTransfers(count: Int)
-        /// Transfers already sent explain it; the balances are from before they were sent.
+        /// Transfers already sent explain the difference; Up or YNAB hasn't been read since.
         case matchesAfterRefresh
-        /// What is left after the transfers, always positive.
-        case moreInUp(cents: Int)
-        case moreInYNAB(cents: Int)
+        /// Up − YNAB, with nothing taken into account, so it agrees with the two balances.
+        case differs(cents: Int)
         case unlinked
     }
 
@@ -35,12 +32,14 @@ nonisolated struct SaverSummary: Equatable, Sendable {
         matching = balances.filter { $0.status == .matches }
     }
 
-    /// "7 Savers match" or, beside lines that don't, "6 other Savers match". Nil when none does.
+    var isEmpty: Bool { attention.isEmpty && matching.isEmpty }
+
+    /// "7 Savers match" or, after lines that don't, "5 others match". Nil when none does.
     var matchingText: String? {
         let count = matching.reduce(0) { $0 + $1.saverCount }
         guard count > 0 else { return nil }
-        let other = attention.isEmpty ? "" : "other "
-        return "\(count) \(other)\(count == 1 ? "Saver matches" : "Savers match")"
+        guard attention.isEmpty else { return count == 1 ? "1 other matches" : "\(count) others match" }
+        return count == 1 ? "1 Saver matches" : "\(count) Savers match"
     }
 }
 
@@ -55,7 +54,7 @@ nonisolated struct SaverTransferEffect: Equatable, Sendable {
 nonisolated enum SaverBalances {
     /// Compares each linked YNAB account with its Savers. Savers that share an account are added
     /// together, and Savers marked "Not in YNAB" are left out. Differences come first, then
-    /// unlinked Savers, then those a transfer explains, then those that match.
+    /// unlinked Savers, then those a sent transfer explains, then those that match.
     static func compare(directory: SaverDirectory, transfers: [SaverTransferEffect]) -> [SaverBalance] {
         let links = directory.transferLinks
         var lines: [SaverBalance] = directory.unlinkedSavers.map {
@@ -88,19 +87,15 @@ nonisolated enum SaverBalances {
     private static func status(difference: Int, transfers: [SaverTransferEffect]) -> SaverBalance.Status {
         guard difference != 0 else { return .matches }
         // Money that leaves the everyday account arrives in the Saver, hence the sign.
-        let rest = difference + transfers.reduce(0) { $0 + $1.cents }
-        guard rest == 0 else {
-            return rest > 0 ? .moreInUp(cents: rest) : .moreInYNAB(cents: -rest)
-        }
-        let unsent = transfers.count { !$0.isSent }
-        return unsent == 0 ? .matchesAfterRefresh : .matchesAfterTransfers(count: unsent)
+        let sent = transfers.reduce(0) { $0 + ($1.isSent ? $1.cents : 0) }
+        return difference + sent == 0 ? .matchesAfterRefresh : .differs(cents: difference)
     }
 
     private static func order(_ status: SaverBalance.Status) -> Int {
         switch status {
-        case .moreInUp, .moreInYNAB: 0
+        case .differs: 0
         case .unlinked: 1
-        case .matchesAfterTransfers, .matchesAfterRefresh: 2
+        case .matchesAfterRefresh: 2
         case .matches: 3
         }
     }

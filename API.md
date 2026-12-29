@@ -216,6 +216,11 @@ Response `data.transaction_ids` lists what was created. With an array body,
 `data.duplicate_import_ids` lists any skipped — always empty while `import_id`
 is omitted.
 
+`data.transaction_ids` repeats the id of a transfer: one transfer gives the same
+id twice, and a purchase plus a transfer gives three ids, two of them different
+(measured 2026-12-29). To check that everything was created, count the
+different ids, not the length of the list.
+
 ### Other useful endpoints
 
 | endpoint | use |

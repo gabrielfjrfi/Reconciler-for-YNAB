@@ -6,6 +6,10 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- The app can mark the Saver side of a transfer as cleared right after sending.
+  It asks once, and you can change your answer in Settings, Advanced. [032]
+- Suggested categories have the same diamond and colour in the category card as
+  in the list. [032]
 - A purchase covered from a Saver suggests the category that Saver usually pays
   for. You still confirm it or choose another. [031]
 - Fixed: after sending one of two equal purchases from the same day, the other

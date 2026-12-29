@@ -26,7 +26,8 @@ code looks the way it does stays next to the code.
   `-FixtureAlreadyInYNAB` (the check before sending finds one entry) or, from
   plan 029, `-FixtureCoveredPurchase` (a purchase covered from a Saver) or
   `-FixtureTwinPurchases` (two equal purchases on one day), both with
-  `-FixtureSendUnclear` (YNAB saves a send but answers 500).
+  `-FixtureSendUnclear` (YNAB saves a send but answers 500). From plan 032,
+  `-FixtureClearFails` (clearing the Saver side of a transfer answers 500).
 - **Real data:** the owner runs `scripts/report.sh [--since YYYY-MM-DD]` and
   the coordinator reads `reports/<latest>/report.txt` (gitignored, never
   committed).

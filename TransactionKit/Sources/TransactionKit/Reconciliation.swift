@@ -21,6 +21,11 @@ public struct ReconciliationParameters: Equatable, Sendable {
     /// Up account ids of the owner's Savers that aren't linked. A move to or
     /// from one can match a YNAB row, but is never a bill or a repayment.
     public var unlinkedSavers: Set<String>
+    /// Up transactions known to have been entered in YNAB by the app. At the
+    /// same date gap they go first in passes 1t, 1a, 1p and 1b, so that an
+    /// entry isn't matched to an equal purchase that was never sent. They
+    /// never make or reject a pair.
+    public var sentIDs: Set<String>
 
     public init(
         tolerance: Int = 7,
@@ -35,7 +40,8 @@ public struct ReconciliationParameters: Equatable, Sendable {
         splitDecisions: [String: SplitDecision] = [:],
         sharedAccount: Bool = false,
         transferLinks: [String: String] = [:],
-        unlinkedSavers: Set<String> = []
+        unlinkedSavers: Set<String> = [],
+        sentIDs: Set<String> = []
     ) {
         self.tolerance = tolerance
         self.reimbursementWindow = reimbursementWindow
@@ -50,6 +56,7 @@ public struct ReconciliationParameters: Equatable, Sendable {
         self.sharedAccount = sharedAccount
         self.transferLinks = transferLinks
         self.unlinkedSavers = unlinkedSavers
+        self.sentIDs = sentIDs
     }
 }
 
@@ -260,6 +267,7 @@ public struct Reconciler: Sendable {
             ynab: filteredYNAB,
             links: parameters.transferLinks,
             tolerance: parameters.tolerance,
+            sentIDs: parameters.sentIDs,
             checkCancellation: checkCancellation
         )
 
@@ -278,6 +286,7 @@ public struct Reconciler: Sendable {
             partners: parameters.partners,
             sharedAccount: parameters.sharedAccount,
             unlinkedSavers: parameters.unlinkedSavers,
+            sentIDs: parameters.sentIDs,
             checkCancellation: checkCancellation,
             progress: directProgress
         )
@@ -294,6 +303,7 @@ public struct Reconciler: Sendable {
             ynab: held.remainingYNAB,
             tolerance: parameters.tolerance,
             requireAlikeNames: false,
+            sentIDs: parameters.sentIDs,
             checkCancellation: checkCancellation,
             progress: directProgress
         )
@@ -498,12 +508,13 @@ private extension Reconciler {
 
     /// Pass 1t: same signed amount, within `tolerance` days, and the YNAB row
     /// is a transfer to the account the Up Saver is linked to. One-to-one,
-    /// ranked by date gap, Up date, Up id, YNAB id.
+    /// ranked by date gap, sent by the app, Up date, Up id, YNAB id.
     func matchTransfers(
         up: [UpTransaction],
         ynab: [YNABTransaction],
         links: [String: String],
         tolerance: Int,
+        sentIDs: Set<String>,
         checkCancellation: () throws -> Void
     ) throws -> TransferResult {
         guard !links.isEmpty else {
@@ -526,6 +537,8 @@ private extension Reconciler {
         }
         candidates.sort {
             if $0.gap != $1.gap { return $0.gap < $1.gap }
+            let sent = (sentIDs.contains($0.up.id), sentIDs.contains($1.up.id))
+            if sent.0 != sent.1 { return sent.0 }
             if $0.up.date != $1.up.date { return $0.up.date < $1.up.date }
             if $0.up.id != $1.up.id { return $0.up.id < $1.up.id }
             return $0.ynab.id < $1.ynab.id
@@ -572,6 +585,7 @@ private extension Reconciler {
         ynab: [YNABTransaction],
         tolerance: Int,
         requireAlikeNames: Bool,
+        sentIDs: Set<String>,
         checkCancellation: () throws -> Void,
         progress: (Int, Int) -> Void
     ) throws -> DirectResult {
@@ -580,6 +594,7 @@ private extension Reconciler {
             ynab: ynab,
             tolerance: tolerance,
             requireAlikeNames: requireAlikeNames,
+            sentIDs: sentIDs,
             checkCancellation: checkCancellation,
             progress: progress
         )
@@ -600,12 +615,13 @@ private extension Reconciler {
     }
 
     /// Every pass 1 pair (same signed amount, within `tolerance` days),
-    /// sorted by date gap, Up date, Up id.
+    /// sorted by date gap, sent by the app, Up date, Up id.
     func directCandidates(
         up: [UpTransaction],
         ynab: [YNABTransaction],
         tolerance: Int,
         requireAlikeNames: Bool,
+        sentIDs: Set<String>,
         checkCancellation: () throws -> Void,
         progress: (Int, Int) -> Void
     ) throws -> [DirectCandidate] {
@@ -625,6 +641,8 @@ private extension Reconciler {
         }
         candidates.sort {
             if $0.gap != $1.gap { return $0.gap < $1.gap }
+            let sent = (sentIDs.contains($0.up.id), sentIDs.contains($1.up.id))
+            if sent.0 != sent.1 { return sent.0 }
             if $0.up.date != $1.up.date { return $0.up.date < $1.up.date }
             return $0.up.id < $1.up.id
         }
@@ -652,6 +670,7 @@ private extension Reconciler {
         partners: [String],
         sharedAccount: Bool,
         unlinkedSavers: Set<String>,
+        sentIDs: Set<String>,
         checkCancellation: () throws -> Void,
         progress: (Int, Int) -> Void
     ) throws -> NamedFirstResult {
@@ -660,6 +679,7 @@ private extension Reconciler {
             ynab: ynab,
             tolerance: tolerance,
             requireAlikeNames: true,
+            sentIDs: sentIDs,
             checkCancellation: checkCancellation,
             progress: progress
         )
@@ -681,6 +701,7 @@ private extension Reconciler {
             ynab: ynab,
             tolerance: tolerance,
             requireAlikeNames: false,
+            sentIDs: sentIDs,
             checkCancellation: checkCancellation,
             progress: { _, _ in }
         )

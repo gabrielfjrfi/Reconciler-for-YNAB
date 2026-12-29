@@ -26,7 +26,7 @@ afterwards:
 So every send with a transfer in it ended in the warning, and wasn't logged as
 sent. The tests missed it because their fake YNAB returns one id per entry.
 
-Mockup, approved 2026-12-29: https://claude.ai/artifact/7PagL6V8sgJDvtRnEBCFqg
+Mockup, final design approved 2026-12-29 after a first build was stopped: https://claude.ai/artifact/7PagL6V8sgJDvtRnEBCFqg
 
 ## Scope
 Networking, the app and their tests. The reconciliation engine doesn't change:
@@ -108,6 +108,15 @@ so it always agrees with the two balances under it and with "Difference" above.
 Order: differs, unlinked, after refresh, matches.
 
 ### 6. `YNAB Reconciler/ReconcileView.swift`
+- The Savers leave the balances card and get their own section below it: the
+  header "Savers", in the style of "Enter in YNAB", then a card in
+  `AppTheme.featureCard`. The balances card keeps only 2Up, YNAB and Difference.
+  - A line for each Saver that doesn't match: its name and status, then "Up $…"
+    and "YNAB $…", as today.
+  - Last, the line for the rest, which still opens and closes: "5 others match"
+    ("1 other matches"). When all match it is the section's only line, "7 Savers
+    match", without the header.
+  - No Savers to show: no section, as today.
 - `.differs` reads "Differs by -$62.40" or "Differs by $12.40", in orange, with
   a word joiner so the sign stays with the amount.
 - A covered purchase shows its own amount, date and category line, and under
@@ -120,19 +129,23 @@ From, To, Amount, and the footer "This is sent to YNAB with the purchase, as a
 transfer."
 
 ### 8. `ReviewSheet.swift` and `SendReview`
-- Each covered purchase is a card of its own with two full rows: the purchase,
-  then "Transfer from <YNAB account>", "Covered from Holiday · <date>",
-  +$62.40. Everything else shares one card below, as today. Display only: the
-  request's order doesn't change. (Owner, 2026-12-29, during the build.)
-- A covered purchase is one transaction with two movements: `countLabel`, "Send
-  the other N" and the "already in YNAB" counts count it once. A half on its own
-  counts as one.
-- The bottom bar shows "YNAB will move" only when the total isn't $0.00, and
-  always "Outstanding afterwards". When the review has transfers it adds one line
-  per account, "YNAB <the account's exact name in YNAB> will move", with the
-  amount, the opposite of the entry's. (Owner, 2026-12-29, during the build.)
-- If the check before sending takes out one half of a pair, the other half is
-  shown as an ordinary row in the shared card.
+- A covered purchase is one row, the purchase, as in the list: payee, category ·
+  date, -$62.40, and "Covered from Holiday" under it. The transfer has no row of
+  its own, but it is in the request and in the dry run's JSON.
+- It counts as one transaction in `countLabel`, "Send the other N" and the
+  "already in YNAB" counts.
+- If the check before sending takes out one half of a pair, each half is shown
+  as an ordinary row in its own place, and the notice says which was taken out.
+- The bottom bar lists what moves in YNAB, one line per account, name left and
+  amount right: "YNAB <the account's exact name in YNAB> will move". The
+  everyday account comes first and replaces today's "YNAB will move". Then each
+  Saver account with a transfer in the review, with the opposite of the entry's
+  sign. Several entries for one account are added up. An account that moves by
+  $0.00 has no line.
+- "Outstanding afterwards" is always the last line, also at $0.00.
+- Names wrap and never truncate. With many lines or very large text, the bar
+  must not cover the list or push Send off the screen.
+- Put the lines in a testable property of `SendReview`.
 
 ### 9. Debug data, `FakeSharedAccount.swift`, `ContentView.swift`
 - The fake transport remembers what was posted. Later reads return it, with
@@ -141,7 +154,8 @@ transfer."
 - `-FixtureCoveredPurchase`, with `-FixtureSharedAccount -FixtureSaverLinks`:
   only a -$62.40 purchase "Car Rental" (category suggested from history), a
   +$62.40 "Cover from Holiday" two minutes later, an everyday difference of
-  $0.00, and Holiday $62.40 lower in Up. Face ID is skipped.
+  $0.00, and Holiday $62.40 lower in Up. Every other linked Saver matches, and
+  Car is "Not in YNAB" here, so nothing else is left to sort. Face ID is skipped.
 - `-FixtureSendUnclear`, added to that: the first create is saved but answers
   500.
 
@@ -161,18 +175,24 @@ transfer."
 With `-FixtureSharedAccount -FixtureSaverLinks -FixtureCoveredPurchase`:
 1. "1 to sort", one row: Car Rental, -$62.40, its suggested category and
    "Covered from Holiday". Nothing is ticked, and Review is off.
-2. The Holiday line says "Differs by -$62.40".
+2. Under the balances card, the "Savers" section shows Holiday, "Differs by
+   -$62.40", with both balances.
 3. One tap on the circle confirms the category: "1 selected".
-4. Review shows "1 transaction": one card with both movements, and "YNAB Holiday
-   will move", -$62.40. "YNAB will move" isn't there, because it is $0.00; with
-   an ordinary purchase it still is.
-5. Send closes the sheet and shows "Reconciled", "No gap between 2Up and YNAB."
-   and the confetti, with no refresh and no warning.
+4. Review shows "1 transaction", one row with "Covered from Holiday", then "YNAB
+   Holiday will move" -$62.40 and "Outstanding afterwards" $0.00. There is no
+   line for 2Up.
+5. Send closes the sheet and shows "Reconciled", one line saying that the
+   Savers match, without the "Savers" header, "No gap between 2Up and YNAB." and the
+   confetti, with no refresh and no warning.
 6. With `-FixtureSendUnclear` as well, criterion 5 gives the same result.
 
 With `-FixtureSharedAccount -FixtureSaverLinks`:
 
 7. No transfer is ticked at launch, and one tap ticks Holiday.
+8. With Greengrocer and Holiday ticked, the review says "2 transactions" and has
+   a line for "YNAB 2Up will move", then one for "YNAB Holiday will move".
+9. Tapping the covered purchase (first set of arguments) shows "Covered from a
+   Saver" with From, To and Amount.
 
 ## Tests
 - Networking: a repeated id is returned once; `[a, b, b]` for two entries gives
@@ -186,7 +206,10 @@ With `-FixtureSharedAccount -FixtureSaverLinks`:
   Every row of the table in section 4, checking the pushed log, the number of
   POSTs (always one per tap) and the message. The "only-one" case stays an
   unclear answer.
-- `SaverBalanceTests`: the new statuses, both signs.
+- `SaverBalanceTests`: the new statuses, both signs, and the texts of the last
+  line.
+- `SendReview`: counting; the account lines, including an account at $0.00, two
+  entries for one account, and one half taken out.
 - `SaverLinksTests`: replace `linkedMovesAreTickedAndNeedNoCategory` and
   `anUntickedTransferStaysUnticked` with tests that a linked move starts
   unticked, needs no category and keeps the person's choice after reconciling

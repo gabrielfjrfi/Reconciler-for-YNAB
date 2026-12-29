@@ -6,6 +6,8 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- A purchase covered from a Saver suggests the category that Saver usually pays
+  for. You still confirm it or choose another. [031]
 - Fixed: after sending one of two equal purchases from the same day, the other
   one could leave the list without being entered. [030]
 - After an unclear answer from YNAB, the app recognises entries that arrive

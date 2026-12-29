@@ -118,6 +118,14 @@ a suggestion: the row isn't ticked, and can't be sent, until the person confirms
 it with the radio button or chooses another. These extra entries never reach the
 engine, and if they can't be read the refresh still succeeds.
 
+A purchase covered from a Saver also looks at the Saver. `CategoryHabits` learns
+the categories of the purchases each YNAB account covered: a transfer in, and a
+purchase of exactly the opposite amount made the same day or up to 7 days before.
+When purchases with different categories fit a transfer equally well, it teaches
+nothing. With nothing learned, the one category named like the Saver counts. A
+Saver with one category goes before the payee; with several, the payee's usual
+category goes first, and the Saver's latest is only suggested for a new payee.
+
 ## The picker on a phone
 
 The shared-cost shortlist is the most intricate part of the UI and it is wanted

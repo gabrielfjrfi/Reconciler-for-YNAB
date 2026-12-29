@@ -11,10 +11,11 @@ extension ReconcileViewModel {
     /// "Not in YNAB" and Car is still to link. With `alreadyInYNAB` (`-FixtureAlreadyInYNAB`),
     /// the check before sending finds Greengrocer in YNAB, and Face ID is skipped. With
     /// `coveredPurchase` (`-FixtureCoveredPurchase`), the only rows are a purchase and its cover
-    /// from Holiday, Car is "Not in YNAB" too, and Face ID is skipped. With `twinPurchases`
-    /// (`-FixtureTwinPurchases`), the only rows are two equal purchases of the same day, the second
-    /// of which has the Up id that sorts first; Car and Face ID are as for `coveredPurchase`. With
-    /// `sendUnclear` (`-FixtureSendUnclear`), YNAB saves the first send but answers 500.
+    /// from Holiday, there is a category "Holiday trip", Car is "Not in YNAB" too, and Face ID is
+    /// skipped. With `twinPurchases` (`-FixtureTwinPurchases`), the only rows are two equal purchases
+    /// of the same day, the second of which has the Up id that sorts first; Car and Face ID are as
+    /// for `coveredPurchase`. With `sendUnclear` (`-FixtureSendUnclear`), YNAB saves the first send
+    /// but answers 500.
     static func sharedAccountLaunch(
         linked: Bool = false,
         alreadyInYNAB: Bool = false,
@@ -144,7 +145,7 @@ extension ReconcileViewModel {
                     YNABCategory(id: "fake-groceries", name: "Groceries"),
                     YNABCategory(id: "fake-eating-out", name: "Eating out"),
                     YNABCategory(id: "fake-transport", name: "Transport")
-                ]),
+                ] + (coveredPurchase ? [YNABCategory(id: "fake-holiday-trip", name: "Holiday trip")] : [])),
                 YNABCategoryGroup(id: "fake-home", name: "Home", categories: [
                     YNABCategory(id: "fake-rent", name: "Rent"),
                     YNABCategory(id: "fake-power", name: "Power")

@@ -142,15 +142,23 @@ transfer."
   "already in YNAB" counts.
 - If the check before sending takes out one half of a pair, each half is shown
   as an ordinary row in its own place, and the notice says which was taken out.
-- The bottom bar lists what moves in YNAB, one line per account, name left and
-  amount right: "YNAB <the account's exact name in YNAB> will move". The
-  everyday account comes first and replaces today's "YNAB will move". Then each
-  Saver account with a transfer in the review, with the opposite of the entry's
-  sign. Several entries for one account are added up. An account that moves by
-  $0.00 has no line.
-- "Outstanding afterwards" is always the last line, also at $0.00.
-- Names wrap and never truncate. With many lines or very large text, the bar
-  must not cover the list or push Send off the screen.
+- What moves in YNAB stays pinned at the bottom, above Send, where today's
+  totals card is. From top to bottom:
+  - The everyday account in its own card: "YNAB <its exact name in YNAB> will
+    move" and the amount. It replaces today's "YNAB will move". No card when it
+    moves by $0.00.
+  - The header "Savers in YNAB", in the style of the main screen's "Savers",
+    then one card with a line for each Saver account with a transfer in the
+    review: "<its exact name in YNAB> will move", with the opposite of the
+    entry's sign. Several entries for one account are added up, and an account
+    that moves by $0.00 has no line. No lines: no header and no card.
+  - The Send button, on its own.
+- "Outstanding afterwards" goes, from every review and dry run: the main screen
+  shows it after the send. Remove `outstandingAfterCents`
+  and its two checks in `SharedAccountTests`, keeping the rest of that test.
+- Names wrap and never truncate. When the movements would take more than about
+  half the screen (many Savers or very large text), they become the list's last
+  sections and only Send stays pinned.
 - Put the lines in a testable property of `SendReview`.
 
 ### 9. Debug data, `FakeSharedAccount.swift`, `ContentView.swift`
@@ -184,9 +192,9 @@ With `-FixtureSharedAccount -FixtureSaverLinks -FixtureCoveredPurchase`:
 2. Under the balances card, the "Savers" section shows Holiday, "Differs by
    -$62.40", with both balances.
 3. One tap on the circle confirms the category: "1 selected".
-4. Review shows "1 transaction", one row with "Covered from Holiday", then "YNAB
-   Holiday will move" -$62.40 and "Outstanding afterwards" $0.00. There is no
-   line for 2Up.
+4. Review shows "1 transaction", one row with "Covered from Holiday". Pinned at
+   the bottom: "Savers in YNAB", Holiday's exact YNAB name "will move" -$62.40,
+   and Send. There is no line for 2Up and no "Outstanding afterwards".
 5. Send closes the sheet and shows "Reconciled", one line saying that the
    Savers match, without the "Savers" header, "No gap between 2Up and YNAB." and the
    confetti, with no refresh and no warning.
@@ -195,8 +203,10 @@ With `-FixtureSharedAccount -FixtureSaverLinks -FixtureCoveredPurchase`:
 With `-FixtureSharedAccount -FixtureSaverLinks`:
 
 7. No transfer is ticked at launch, and one tap ticks Holiday.
-8. With Greengrocer and Holiday ticked, the review says "2 transactions" and has
-   a line for "YNAB 2Up will move", then one for "YNAB Holiday will move".
+8. With Greengrocer and Holiday ticked, the review says "2 transactions". Pinned
+   at the bottom: "YNAB 2Up will move", then "Savers in YNAB" with Holiday's
+   line, then Send. At the largest text size every line can be read and Send can
+   be tapped.
 9. Tapping the covered purchase (first set of arguments) shows "Covered from a
    Saver" with From, To and Amount.
 10. With the second set of arguments, scroll down, tick only Greengrocer and

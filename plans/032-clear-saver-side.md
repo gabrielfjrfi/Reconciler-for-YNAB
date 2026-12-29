@@ -86,6 +86,15 @@ shortly before the build reaches testers.
 The fake YNAB creates the Saver side as uncleared, returns its id, and accepts
 the PATCH. `-FixtureClearFails` makes the PATCH answer 500.
 
+### 7. The picker's suggestions look suggested
+Asked for by the owner on 2026-12-29, and unrelated to the rest; it is here so
+that it goes in the same build. In the category card, the rows under "Suggested"
+get the same look as a suggestion in the list: the `sparkle` diamond before the
+name, and both in `AppTheme.suggestion`. The header stays orange. The same
+category further down, in its own group, stays white. VoiceOver reads "Suggested
+category: Holiday trip" there. A chosen one keeps its checkmark. It applies to
+every row's picker, not only to covered purchases.
+
 ## Must not change
 - The JSON of a create, matching, the golden fixtures and the pushed log.
 - Entries the app didn't just send are never touched, nor is anything but
@@ -104,6 +113,9 @@ With `-FixtureSharedAccount -FixtureSaverLinks -FixtureCoveredPurchase`:
 6. With the switch off, the review of a covered purchase shows "The Saver side
    will stay uncleared in YNAB." With it on, or with no transfer in the review,
    it doesn't.
+7. Tapping Car Rental's row shows "Holiday trip" and "Transport" under
+   "Suggested" with the diamond, in lavender; under "Everyday" both are white.
+   It holds at the largest text size.
 
 ## Tests
 - Networking: the PATCH body holds only `id` and `cleared`; other-side ids are

@@ -82,13 +82,19 @@ Reconcile the Up transactions in memory against the result. An entry has
 | Answer to the create | Reading YNAB again | Result |
 |---|---|---|
 | Clear success | everything arrived | Log, install the new results and YNAB balances, close the sheet |
-| Clear success | fails, or something isn't there yet | Log and close the sheet, as today: the rows show under "Sent" |
+| Clear success | something isn't there yet | Read once more after 3 seconds, then close the sheet either way: what arrived is installed, the rest shows under "Sent" |
+| Clear success | fails | Log and close the sheet, as today: the rows show under "Sent" |
 | Unclear | everything arrived | Same as a clear success |
 | Unclear | some arrived | The review without those rows, as the check before sending does today |
 | Unclear | none arrived | Read once more after 3 seconds; still none: "YNAB doesn't show these yet. Tap Send to try again: the app checks first." |
 | Unclear | fails | Today's `maybeSentMessage` |
 | Refused | not read | Today's messages |
 
+- This holds for every send, not only one that leaves nothing to do. When
+  entries are still to sort, the sheet closes on the main screen with the new
+  balances, Savers and remaining entries, without a pull.
+- When a send closes the review, the main screen scrolls to the top, so that
+  the balances are what the person sees first.
 - Log and save the pushed log **before** reading again on a clear success.
 - "Install" sets `ynabTransactions`, `ynabAccounts` and the YNAB side of
   `accountBalances`, then runs `installReconciliation`. Up's side and
@@ -193,6 +199,10 @@ With `-FixtureSharedAccount -FixtureSaverLinks`:
    a line for "YNAB 2Up will move", then one for "YNAB Holiday will move".
 9. Tapping the covered purchase (first set of arguments) shows "Covered from a
    Saver" with From, To and Amount.
+10. With the second set of arguments, scroll down, tick only Greengrocer and
+    send. The sheet closes on the top of the main screen: YNAB's balance and
+    Difference have moved by Greengrocer's amount, Greengrocer is gone, and
+    Holiday is still there to sort, with no refresh.
 
 ## Tests
 - Networking: a repeated id is returned once; `[a, b, b]` for two entries gives
@@ -204,7 +214,8 @@ With `-FixtureSharedAccount -FixtureSaverLinks`:
   equal to those of the unpaired rows; subtotals and `identityHolds`.
 - `SendCheckTests`: the fake YNAB repeats a transfer's id and remembers posts.
   Every row of the table in section 4, checking the pushed log, the number of
-  POSTs (always one per tap) and the message. The "only-one" case stays an
+  POSTs (always one per tap) and the message. Also a send that leaves entries to
+  sort: balances and rows are the new ones, and the review is closed. The "only-one" case stays an
   unclear answer.
 - `SaverBalanceTests`: the new statuses, both signs, and the texts of the last
   line.

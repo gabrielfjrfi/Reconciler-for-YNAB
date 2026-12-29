@@ -120,14 +120,18 @@ From, To, Amount, and the footer "This is sent to YNAB with the purchase, as a
 transfer."
 
 ### 8. `ReviewSheet.swift` and `SendReview`
-- The cover follows its purchase inside the same row: "Covered from
-  Holiday", then "Transfer from <YNAB account>", with +$62.40.
-- `countLabel` and "Send the other N" count a covered purchase once.
-- The bottom bar keeps "YNAB will move" and "Outstanding afterwards". When the
-  review has transfers it adds one line per Saver account:
-  "<YNAB account> will move" with the amount, the opposite of the entry's.
+- Each covered purchase is a card of its own with two full rows: the purchase,
+  then "Transfer from <YNAB account>", "Covered from Holiday · <date>",
+  +$62.40. Everything else shares one card below, as today. Display only: the
+  request's order doesn't change. (Owner, 2026-12-29, during the build.)
+- `countLabel` and "Send the other N" count transactions, so a covered purchase
+  counts as 2 here.
+- The bottom bar shows "YNAB will move" only when the total isn't $0.00, and
+  always "Outstanding afterwards". When the review has transfers it adds one line
+  per account, "YNAB <the account's exact name in YNAB> will move", with the
+  amount, the opposite of the entry's. (Owner, 2026-12-29, during the build.)
 - If the check before sending takes out one half of a pair, the other half is
-  shown as an ordinary row.
+  shown as an ordinary row in the shared card.
 
 ### 9. Debug data, `FakeSharedAccount.swift`, `ContentView.swift`
 - The fake transport remembers what was posted. Later reads return it, with
@@ -158,8 +162,9 @@ With `-FixtureSharedAccount -FixtureSaverLinks -FixtureCoveredPurchase`:
    "Covered from Holiday". Nothing is ticked, and Review is off.
 2. The Holiday line says "Differs by -$62.40".
 3. One tap on the circle confirms the category: "1 selected".
-4. Review shows "1 transaction" with the cover inside it, and "Holiday will
-   move -$62.40".
+4. Review shows "2 transactions" in one card, and "YNAB Holiday
+   will move", -$62.40. "YNAB will move" isn't there, because it is $0.00; with
+   an ordinary purchase it still is.
 5. Send closes the sheet and shows "Reconciled", "No gap between 2Up and YNAB."
    and the confetti, with no refresh and no warning.
 6. With `-FixtureSendUnclear` as well, criterion 5 gives the same result.

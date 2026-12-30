@@ -1,63 +1,68 @@
 #!/bin/bash
-# Fallback for when Xcode Cloud's TestFlight workflow can't build (see
-# "TestFlight builds" in plans/README.md). Archive main and upload it to
-# TestFlight (internal testing), run by the Remote Control agent on the
-# owner's Mac with the Apple account signed in to Xcode. Afterwards, raise
-# Xcode Cloud's next build number above the one used here.
+# Archive main and upload it to TestFlight (internal testing), run by the
+# Remote Control agent on the owner's Mac with the Apple account signed in to
+# Xcode. This is the normal way to TestFlight; Xcode Cloud is the backup for
+# when the Mac isn't available. Claude decides when to upload, without asking
+# (plans/README.md, "TestFlight builds"). App Store release needs the owner.
 #
-#   scripts/testflight.sh [--no-upload] [.sync/main.bundle]
+#   scripts/testflight.sh [--no-upload] [--only iOS|macOS] [.sync/main.bundle]
 #
 # 1. scripts/mac-git.sh sync main [bundle]: clean tree, current main.
-# 2. Build number = UTC time (YYYYMMDD.HHMM), from 2027 above the cloud
-#    builds; passed on the command line, never committed.
-# 3. xcodebuild archive (Release, generic iOS device, automatic signing).
-# 4. xcodebuild -exportArchive with destination "upload": App Store
+# 2. Build number = N.M. N is the last build that Xcode Cloud uploaded
+#    (scripts/cloud-build-number); M is the minutes since 1 Jan 2026, always
+#    growing. N.M is above every earlier build and below Xcode Cloud's next
+#    one (N+1 or higher), so neither side overtakes the other. Passed on the
+#    command line, never committed.
+# 3. For each platform: xcodebuild archive (Release, automatic signing), with
+#    packages built in the temporary folder too.
+# 4. Stops before the upload if the app names this Mac's home folder.
+# 5. xcodebuild -exportArchive with destination "upload": App Store
 #    Connect, where the build reaches internal testers once processed.
 #    --no-upload stops after the export, for a dry run.
-# Archive and export go to a temporary folder that is always deleted.
+# Everything goes to a temporary folder that is always deleted. Waits its turn
+# if another app is building on this Mac (scripts/mac-lock.sh).
 # Never commits, pushes or changes a tracked file.
 set -euo pipefail
 
-# Filled in for this app by the template migration.
+# Filled in for this app.
 PROJECT="YNAB Reconciler.xcodeproj"   # or -workspace: change PROJECT_FLAG too
 PROJECT_FLAG="-project"
-SCHEME="YNAB Reconciler"
 TEAM_ID="YL2729T2LZ"
+BUILDS=("iOS:YNAB Reconciler")   # "platform:scheme"
 
 cd "$(git rev-parse --show-toplevel)"
 export GIT_TERMINAL_PROMPT=0
 die() { echo "testflight: $*" >&2; exit 1; }
-case "$PROJECT$SCHEME$TEAM_ID" in *"<"*) die "fill in PROJECT, SCHEME and TEAM_ID at the top of this script" ;; esac
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2; }
+case "$PROJECT${BUILDS[*]}$TEAM_ID" in *"<"*) die "fill in PROJECT, TEAM_ID and BUILDS at the top of this script" ;; esac
 
 UPLOAD=1
 BUNDLE=""
-for arg in "$@"; do
-  case "$arg" in
+ONLY=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --no-upload) UPLOAD=0 ;;
-    .sync/*.bundle|./.sync/*.bundle) BUNDLE="$arg" ;;
-    *) sed -n '2,18p' "$0"; exit 2 ;;
+    --only) [ $# -ge 2 ] || usage; ONLY="$2"; shift ;;
+    .sync/*.bundle|./.sync/*.bundle) BUNDLE="$1" ;;
+    *) usage ;;
   esac
+  shift
 done
+if [ -n "$ONLY" ]; then
+  case " ${BUILDS[*]}" in *" $ONLY:"*) ;; *) die "--only $ONLY: this app has ${BUILDS[*]}" ;; esac
+fi
 
 scripts/mac-git.sh sync main ${BUNDLE:+"$BUNDLE"}
 COMMIT="$(git rev-parse --short HEAD)"
-BUILD="$(date -u +%Y%m%d.%H%M)"
+CLOUD="$(tr -d '[:space:]' < scripts/cloud-build-number)"
+case "$CLOUD" in ''|*[!0-9]*) die "scripts/cloud-build-number must hold one whole number" ;; esac
+BUILD="$CLOUD.$(( ($(date -u +%s) - 1767225600) / 60 ))"
+
+source scripts/mac-lock.sh
+mac_lock "$PROJECT TestFlight build"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/testflight.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-ARCHIVE="$WORK/$SCHEME.xcarchive"
-
-echo "testflight: archiving main $COMMIT as build $BUILD"
-xcodebuild archive \
-  "$PROJECT_FLAG" "$PROJECT" \
-  -scheme "$SCHEME" \
-  -configuration Release \
-  -destination 'generic/platform=iOS' \
-  -archivePath "$ARCHIVE" \
-  -allowProvisioningUpdates \
-  -quiet \
-  CURRENT_PROJECT_VERSION="$BUILD" \
-  || die "archive failed; nothing uploaded"
 
 DEST=upload
 [ "$UPLOAD" = 1 ] || DEST=export
@@ -76,18 +81,48 @@ cat > "$WORK/ExportOptions.plist" <<PLIST
 </plist>
 PLIST
 
-echo "testflight: exporting ($DEST)"
-xcodebuild -exportArchive \
-  -archivePath "$ARCHIVE" \
-  -exportOptionsPlist "$WORK/ExportOptions.plist" \
-  -exportPath "$WORK/export" \
-  -allowProvisioningUpdates \
-  -quiet \
-  || die "export/upload failed (is the Apple account signed in to Xcode > Settings > Accounts?)"
+# Files inside an app that name this Mac's home folder.
+home_paths() {
+  LC_ALL=C grep -rlaF -- "$HOME/" "$1" || true
+}
 
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$ARCHIVE/Info.plist" 2>/dev/null || echo '?')"
-if [ "$UPLOAD" = 1 ]; then
-  echo "testflight: uploaded $SCHEME $VERSION ($BUILD) from main $COMMIT; App Store Connect processes it in ~5-30 min"
-else
-  echo "testflight: dry run OK, $SCHEME $VERSION ($BUILD) from main $COMMIT exported, not uploaded"
-fi
+for ENTRY in "${BUILDS[@]}"; do
+  PLATFORM="${ENTRY%%:*}"
+  SCHEME="${ENTRY#*:}"
+  [ -z "$ONLY" ] || [ "$ONLY" = "$PLATFORM" ] || continue
+  ARCHIVE="$WORK/$PLATFORM.xcarchive"
+
+  echo "testflight: archiving $SCHEME for $PLATFORM, main $COMMIT as build $BUILD"
+  xcodebuild archive \
+    "$PROJECT_FLAG" "$PROJECT" \
+    -scheme "$SCHEME" \
+    -configuration Release \
+    -destination "generic/platform=$PLATFORM" \
+    -archivePath "$ARCHIVE" \
+    -derivedDataPath "$WORK/DerivedData" \
+    -allowProvisioningUpdates \
+    -quiet \
+    CURRENT_PROJECT_VERSION="$BUILD" 9>&- \
+    || die "$PLATFORM archive failed; $PLATFORM not uploaded"
+
+  APPS="$ARCHIVE/Products/Applications"
+  [ -d "$APPS" ] || die "the $PLATFORM archive has no app; $PLATFORM not uploaded"
+  FOUND="$(home_paths "$APPS")"
+  [ -z "$FOUND" ] || { echo "${FOUND//"$WORK"\//}" >&2; die "these files of the $PLATFORM app name this Mac's home folder; $PLATFORM not uploaded"; }
+
+  echo "testflight: exporting $PLATFORM ($DEST)"
+  xcodebuild -exportArchive \
+    -archivePath "$ARCHIVE" \
+    -exportOptionsPlist "$WORK/ExportOptions.plist" \
+    -exportPath "$WORK/export-$PLATFORM" \
+    -allowProvisioningUpdates \
+    -quiet 9>&- \
+    || die "$PLATFORM export/upload failed (is the Apple account signed in to Xcode > Settings > Accounts? Too low a build number means scripts/cloud-build-number is out of date)"
+
+  VERSION="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$ARCHIVE/Info.plist" 2>/dev/null || echo '?')"
+  if [ "$UPLOAD" = 1 ]; then
+    echo "testflight: uploaded $SCHEME $PLATFORM $VERSION ($BUILD) from main $COMMIT; App Store Connect processes it in ~5-30 min"
+  else
+    echo "testflight: dry run OK, $SCHEME $PLATFORM $VERSION ($BUILD) from main $COMMIT exported, not uploaded"
+  fi
+done

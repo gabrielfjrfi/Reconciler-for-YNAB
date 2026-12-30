@@ -47,11 +47,11 @@ have them; `plans/README.md` ("Tools on the Mac") says how.
   start, then one line per finished step ("✓ 3/7 Settings screen — next:
   tests"). Start long runs in the background and check their log every
   15–60 s, posting one line per check; never a fixed sleep of minutes.
-- App tests run only through `scripts/test.sh` (or `xcodebuild` with an
-  explicit simulator destination), never on a device. Tiers: while working,
-  build once and run only the suites you touch; the whole unit plan when the
-  plan says it is a milestone's last. Engine tests run with
-  `swift test --package-path TransactionKit`.
+- App tests run only through `scripts/test.sh`, never on a device. While
+  working, build once and run only the suites you touch; at the end of the
+  plan, the whole unit plan once on the finished code. If the script says it is
+  waiting for another app, wait: one app at a time uses this Mac. Engine tests
+  run with `swift test --package-path TransactionKit`.
 - Tests never read repo files through `#filePath` or absolute paths: Xcode
   Cloud runs them without the source. Test data goes in the test bundle as
   resources (the engine's `TestResources/`, the app's `SampleData/`).
@@ -63,8 +63,7 @@ have them; `plans/README.md` ("Tools on the Mac") says how.
 - Use Xcode's `RunAllTests` or `RunSomeTests`: they run on whatever
   destination is active, which can be the owner's phone.
 - Change `MARKETING_VERSION` or `CURRENT_PROJECT_VERSION`; build numbers are
-  set by Xcode Cloud (or by the fallback `scripts/testflight.sh`, which only
-  the coordinator runs).
+  set at upload (`scripts/testflight.sh`, which only the coordinator runs).
 - Add a third-party dependency (including analytics or crash-reporting SDKs)
   unless the plan says so.
 - Edit `plans/*.md` other than your own response file, or edit `Fixtures/`,

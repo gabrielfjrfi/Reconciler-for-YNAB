@@ -11,12 +11,14 @@
 #   scripts/mac-git.sh sync <branch> [.sync/<file>.bundle]
 #   scripts/mac-git.sh start <plan/branch>
 #   scripts/mac-git.sh commit <branch> <.sync/message-file> <path>...
+#   scripts/mac-git.sh push <plan/branch>
 #   scripts/mac-git.sh clean
 #
 # Bundles and message files travel through .sync/ at the repo root
 # (git-ignored): the thread writes them there with device_commit_files and
-# reads results back with device_stage_files. Never pushes, never rewrites
-# history, never discards uncommitted work. Commits use the Mac's own git
+# reads results back with device_stage_files. Pushes only a plan/... branch,
+# never main and never with force; never rewrites history, never discards
+# uncommitted work. Commits use the Mac's own git
 # identity (the owner's user.name and user.email).
 set -euo pipefail
 
@@ -118,6 +120,14 @@ cmd_commit() {
   if [ -n "$(dirty)" ]; then echo "left uncommitted:"; dirty; fi
 }
 
+cmd_push() {
+  local branch="${1:-}"
+  case "$branch" in plan/*) valid_branch "$branch" || die "push: bad branch name '$branch'" ;; *) die "push: only plan/... branches, got '$branch'" ;; esac
+  [ "$(git branch --show-current)" = "$branch" ] || die "push: not on $branch"
+  git push -q -u origin "$branch:refs/heads/$branch" || die "push: origin refused $branch (not reachable, or it moved: never forced); use $SYNC/out.bundle"
+  echo "pushed $branch at $(git rev-parse --short HEAD)"
+}
+
 cmd_clean() {
   rm -f "$SYNC"/*.bundle "$SYNC"/*.txt 2>/dev/null || true
   echo "cleaned $SYNC/"
@@ -129,6 +139,7 @@ case "${1:-}" in
   sync)   shift; cmd_sync "$@" ;;
   start)  shift; cmd_start "$@" ;;
   commit) shift; cmd_commit "$@" ;;
+  push)   shift; cmd_push "$@" ;;
   clean)  cmd_clean ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  *) sed -n '2,22p' "$0"; exit 2 ;;
 esac

@@ -4,18 +4,29 @@ Changes are planned in one place and implemented in another. Every plan and
 every implementation report lives in this folder, so the history of *why* the
 code looks the way it does stays next to the code.
 
+**Process version: 2026-12-30** (from `gabrielfjrfi/ios-app-template`). The
+hub project rolls out changes; update this line when you apply one.
+
 ## This app
 
+What only this app has or does differently goes here, so the rest of this file
+stays the same in every app: core package, extra platforms, a server and who
+deploys it, launch arguments, extra checks. Where
+this section and the rest disagree, this section wins.
+
 - **Engine:** `TransactionKit/` (targets `TransactionKit`, `Networking`,
-  `ReconcileReport`). `SPEC.md` is its contract; explain engine behaviour in
-  terms of its six passes. The golden fixtures (`Fixtures/` and the copies in
-  `TransactionKit/Tests/*/TestResources/`) must keep passing and are never
-  edited to make a test pass.
+  `ReconcileReport`) is this app's core package. `SPEC.md` is its contract;
+  explain engine behaviour in terms of its six passes. The golden fixtures
+  (`Fixtures/` and the copies in `TransactionKit/Tests/*/TestResources/`) must
+  keep passing and are never edited to make a test pass.
 - **Docs:** `PRODUCT.md`, `ROADMAP.md`, `ARCHITECTURE.md`, `SPEC.md`,
   `API.md`. There is no `SCREENS.md` or `DESIGN.md`: plans list the screen
   states they touch in their acceptance criteria, and the shared look lives
-  in `YNAB Reconciler/AppTheme.swift` (add to it rather than styling one view
-  by hand).
+  in `YNAB Reconciler/AppTheme.swift` (where this file says `Style/`; add to it
+  rather than styling one view by hand). There is no String Catalog yet, so the
+  strings check applies once a plan adds one.
+- **Simulator:** iPhone 18 Pro, the one `scripts/test.sh` pins. No Mac version,
+  so no `--mac`, and no UI test target yet.
 - **Launch arguments** (Debug only): `-FixtureData` (fake data, no network),
   with `-FixtureRefreshFails`, `-FixtureSessionExpired`,
   `-FixtureSessionExpiredEmpty`, `-FakeExpiredYNABSession` for failure
@@ -31,24 +42,34 @@ code looks the way it does stays next to the code.
 - **Real data:** the owner runs `scripts/report.sh [--since YYYY-MM-DD]` and
   the coordinator reads `reports/<latest>/report.txt` (gitignored, never
   committed).
-- **Numbering:** plans 001-016 went straight to `main` before this process.
-  New plans continue at 017. Plan 014 (review token) was written but is not
-  merged: its work continues on `plan/014-review-token`, copied from the old
-  `wip-014-review-token` branch. Lettered revisions (`011b`) still work as
-  before.
-- **TestFlight:** Xcode Cloud's "TestFlight" workflow (since 2026-12-30), with
-  `scripts/testflight.sh` as the fallback; no hand archives. See "TestFlight
-  builds". `CURRENT_PROJECT_VERSION` stays at 4 in the project and is never
-  bumped by a plan.
-- **Checks:** Xcode Cloud's "Pull Requests" workflow runs the app tests on
-  every pull request into `main` that changes app code.
+- **Numbering:** plans 001-016 went straight to `main` before this process;
+  new ones continue from the highest number. Lettered revisions (`011b`) still
+  work as before.
+- **TestFlight:** internal groups Me and Family. `CURRENT_PROJECT_VERSION`
+  stays at 4 in the project and is never bumped by a plan. Uploads before
+  2026-12-30 were numbered by date and time (`YYYYMMDD.HHMM`); the first Xcode
+  Cloud upload was 20261231.
+- **Signing in Xcode Cloud** uses the certificates it makes itself
+  ("Distribution Managed (Xcode Cloud)"). An accent in the Apple team name
+  breaks them with "Invalid Signature" (ITMS-90035), which is why the name is
+  "Gabriel Fernandez".
+
+## Required and optional
+
+Every app, every change: a short written plan, a pull request with passing
+tests, a TestFlight upload with a note on what to check, and an up-to-date
+`CHANGELOG.md` and `RELEASE.md`.
+
+Optional, only where they pay for themselves in this app: a status dashboard,
+`SPEC.md`, `SCREENS.md`, `ROADMAP.md`, and a screenshot for every acceptance
+criterion.
 
 ## The loop
 
 The owner directs with a few commands (`DRIVING.md`); the coordinator runs
 this loop.
 
-0. **Before the first plan** (new apps only; done for this app). The coordinator interviews the owner (at most
+0. **Before the first plan.** The coordinator interviews the owner (at most
    three questions a round, each with a recommendation, no docs until the
    idea is clear). Then
    `PRODUCT.md` is agreed, then `SCREENS.md` and `ROADMAP.md` if the app
@@ -62,7 +83,7 @@ this loop.
 1. **Plan.** In its cloud clone, the coordinator starts a branch
    `plan/NNN-short-name` from an up-to-date `main`, writes
    `plans/NNN-short-name.md` (three-digit number, kebab-case name), commits
-   and pushes it. Before taking a number it checks open `plan/*` branches,
+   and pushes it. A lite plan (below) is the default. Before taking a number it checks open `plan/*` branches,
    since parallel threads may hold some.
 2. **Implement.** The coordinator starts the coding agent on the Mac: a
    Claude Code session through Remote Control, in the app's folder, whose
@@ -74,22 +95,29 @@ this loop.
    ends its session with the same text as its final report, which reaches the
    coordinator. The coordinator then stops the session and reviews.
 4. **Review.** The coordinator checks the response *and the uncommitted diff*
-   against the plan, tests and `SPEC.md`, and looks at every
+   against the plan, `SCREENS.md`, `DESIGN.md`, tests and `SPEC.md` (if
+   any), and looks at every
    screenshot. Good: commit on the branch by path through
    `scripts/mac-git.sh commit` (screenshots included), add a `CHANGELOG.md`
-   line if the user sees a change, push from the cloud clone, and open a
-   pull request in the format below. Not good: a follow-up plan, either a lettered revision
+   line if the user sees a change, push (`scripts/mac-git.sh push`, or from the
+   cloud clone), and open a pull request in the format below. Not good: a follow-up plan, either a lettered revision
    (`NNNb-...`) on the same branch for a fix to the same plan, or the next
    number for new work.
-5. **Merge.** Xcode Cloud tests the pull request. A failure becomes a fix
-   plan on the same branch. The owner merges when it's green, or the
-   coordinator does if the owner has said "merge when green" (merge by API;
-   auto-merge is off on free private repos). A pull request that changes only docs or plans needs no
-   checks: Xcode Cloud's workflow only runs when app code changes. The Mac
-   goes back to a clean, current `main` (`scripts/mac-git.sh sync main`),
-   and the thread that merged updates `ROADMAP.md`, project memory and the
-   status dashboard. A merge that changes app code also starts
-   a TestFlight build (see "TestFlight builds").
+5. **Merge.** Green means that the whole unit plan (`scripts/test.sh`, and
+   `--mac` if the app has a Mac version), the core tests if there is a core
+   package, and the Release build passed on the owner's Mac on the exact code in
+   the pull request. If anything but docs changed after that run, run them
+   again. The pull request's Checks section gives the counts and the commit. If
+   the Mac isn't available, green is Xcode Cloud's result (see "When the Mac
+   isn't available"). A failure becomes a fix plan on the same branch. The
+   coordinator merges as soon as it's green, without asking (merge by API;
+   auto-merge is off on free private repos). It never merges on red, or without
+   a result. A pull request that changes only docs or plans needs no tests. The
+   Mac goes back to a clean, current `main` (`scripts/mac-git.sh sync main`),
+   and the thread that merged updates project memory (and `ROADMAP.md` and the
+   dashboard, if the app has them).
+6. **TestFlight.** After a merge that changes the app, the coordinator uploads
+   `main` from the Mac without asking (see "TestFlight builds").
 
 A milestone in `ROADMAP.md` is a group of plans. It closes when the owner
 has checked its last plan on the phone and says so.
@@ -133,12 +161,12 @@ judgeable without opening Xcode:
 One or two sentences, from the plan's goal.
 
 ## Screenshots
-One per acceptance criterion, captioned with the criterion, embedded from
-`plans/NNN-short-name/` on the branch. Largest-text and Dark Mode shots
-underneath, grouped by screen.
+One per changed screen, with a short caption, embedded from
+`plans/NNN-short-name/` on the branch. More only where a state looks different.
 
 ## Checks
-Build, Release build, tests, accessibility: one line each, from the response.
+Build, Release build, tests (counts, where they ran and on which commit),
+accessibility: one line each, from the response.
 
 ## Decisions made
 Technical choices the coordinator or agent made, one line each. Anything
@@ -184,8 +212,7 @@ Numbered, each checkable on a simulator or by a test:
 1. With <launch argument / state>, <action> shows <result> (state `S1-content`).
 
 ## Tests
-Tests to add or update, by name and what each asserts, and whether this is a
-milestone's last plan (then the whole unit plan runs).
+Tests to add or update, by name and what each asserts.
 
 ## To check on the phone
 What only a real device can show (camera, notifications, sounds, widgets,
@@ -196,9 +223,10 @@ performance). The owner checks these on the TestFlight build.
 
 Follow these whenever you implement a plan.
 
-1. **Read first.** Read the plan in full, then `ARCHITECTURE.md`, and
-   `SPEC.md` if the plan touches reconciliation behaviour. Views use
-   `AppTheme.swift`; add to it rather than styling one view by hand. Then check
+1. **Read first.** Read the plan in full, then `ARCHITECTURE.md`,
+   `DESIGN.md` (and the plan's mockup) if the plan touches UI, and `SPEC.md`
+   if the plan touches core behaviour. Views use the style guide in
+   `Style/`; add to it rather than styling one view by hand. Then check
    `git status`: if anything is left over that the plan didn't create, stop
    and say so.
    Post a short numbered list of your steps, then one progress line per
@@ -209,7 +237,7 @@ Follow these whenever you implement a plan.
 3. **Ambiguity stops you.** If the plan is unclear, contradicts the code, or
    would break something, do not guess. Implement what is unambiguous, stop,
    and explain the problem under *Open questions*.
-4. **The engine is protected.** Do not modify anything under `TransactionKit/`
+4. **The core is protected.** If the app has a core package, do not modify anything under `TransactionKit/`
    (including its tests and fixtures) unless the plan explicitly says so.
    Never edit `Fixtures/` or any `*expected.json` to make a test pass.
 5. **Plans are read-only.** Never edit a plan file. Write only the response
@@ -220,25 +248,27 @@ Follow these whenever you implement a plan.
      log and list every warning in files you changed, or "none".
    - **Release build:** also build `YNAB Reconciler` with the Release configuration
      for an iPhone simulator. It must succeed.
-   - **Engine tests:**
+   - **Core tests** (only if the app has a core package):
      `swift test --package-path TransactionKit`. All pass.
    - **App tests:** only through `scripts/test.sh` (never Xcode's
      `RunAllTests`/`RunSomeTests`). Build once with `scripts/test.sh build`,
-     then run the suites you touched (`scripts/test.sh Suite1 Suite2`). The
-     whole unit plan (`scripts/test.sh`) only when the plan says it is a
-     milestone's last; the full UI plan only on the owner's word. All pass.
+     and while working run only the suites you touch
+     (`scripts/test.sh Suite1 Suite2`). At the end, on the finished code, run
+     the whole unit plan once (`scripts/test.sh`; `--mac` too for a Mac app):
+     nothing re-runs it before the merge. The full UI plan only on the owner's
+     word. All pass.
      If the plan changes app logic (view models, formatting, rules), add or
      update tests.
-   - **Simulator checks:** on the iPhone 18 Pro simulator (the one
-     `scripts/test.sh` pins), launch the app, carry out **every** acceptance
-     criterion, and take a screenshot as evidence for each. Use the
+   - **Simulator checks:** on a named iPhone simulator (the newest installed;
+     name it in the response), launch the app, carry out **every** acceptance
+     criterion and say how each went, and take one screenshot per changed
+     screen. Use the
      `-FixtureData` launch argument (fake data, no network) for anything that
-     needs content on screen, and the failure-path arguments under "This
-     app" where a criterion needs them. Save screenshots as
+     needs content on screen. Save screenshots as
      `plans/NNN-short-name/NN-what-it-shows.png` and link them.
-   - **Accessibility checks:** for every screen the plan touches, one
-     screenshot at the largest accessibility text size and one in Dark Mode,
-     and confirm every control without visible text has an accessibility
+   - **Accessibility checks:** look at every screen the plan touches at the
+     largest accessibility text size and in Dark Mode (a screenshot only if
+     something is wrong), and confirm every control without visible text has an accessibility
      label. List any problem found.
    - **Strings:** every new user-facing string is in `Localizable.xcstrings`.
    - A check may be skipped only if it is impossible (say exactly why), and
@@ -276,7 +306,7 @@ on the `.xcodeproj` (the first time for an app, the owner clicks Allow).
   build/` for the simulator, then `xcrun simctl boot`, `install`,
   `launch <bundle id> -FixtureData`, and `xcrun simctl io booted screenshot
   plans/NNN-short-name/NN-what-it-shows.png`.
-- **Accessibility screenshots:** `xcrun simctl ui booted content_size
+- **Accessibility checks:** `xcrun simctl ui booted content_size
   accessibility-extra-extra-extra-large` and `xcrun simctl ui booted
   appearance dark`; reset both afterwards.
 - **Apple docs:** `DocumentationSearch` before guessing at an API.
@@ -306,7 +336,8 @@ to run an unapproved script that writes to git.
 | `scripts/mac-git.sh status` | Branch, head, clean or not, whether origin is reachable, files in `.sync/`. |
 | `scripts/mac-git.sh sync <branch> [.sync/x.bundle]` | Clean tree only: fetches `main` or `plan/...` from origin, or from the bundle, switches to it and fast-forwards. Deletes the bundle. |
 | `scripts/mac-git.sh start <plan/branch>` | Plan 001 only: on `main`, with the new Xcode project still untracked, creates the plan branch and carries the untracked files over. Refuses if tracked files changed or the branch exists. |
-| `scripts/mac-git.sh commit <plan/branch> .sync/msg.txt <path>...` | Commits those paths as the owner and writes `.sync/out.bundle` of the new commits. Never pushes. |
+| `scripts/mac-git.sh commit <plan/branch> .sync/msg.txt <path>...` | Commits those paths as the owner and writes `.sync/out.bundle` of the new commits. |
+| `scripts/mac-git.sh push <plan/branch>` | Pushes the current plan branch to origin, right after `commit`. Never `main`, never forced. If the Mac can't reach GitHub, use the bundle instead. |
 | `scripts/mac-git.sh clean` | Empties `.sync/`. |
 
 `.sync/` is git-ignored. The thread makes bundles in its cloud clone with
@@ -327,38 +358,60 @@ The loop with it:
   with "Run `scripts/mac-git.sh sync plan/NNN-name [.sync/NNN.bundle]`; if
   it fails, stop and report its output", then the prompt below.
 - **After the review:** in the same session if it is still running,
-  otherwise a short new one: `commit`, then the thread stages the bundle,
-  pushes and opens the pull request; then `sync main` (with a bundle of
+  otherwise a short new one: `commit`, then `push` (or the thread stages the
+  bundle and pushes it), and the thread opens the pull request; then `sync main` (with a bundle of
   `main` if origin isn't reachable) and `clean`, so the Mac is left on a
   clean, current `main`. Then stop the session. Never leave the Mac and
   origin diverged.
 
 ## TestFlight builds
 
-Xcode Cloud's "TestFlight" workflow builds `main` and sends it to the internal
-groups Me and Family. It starts by itself when a merge changes `YNAB
-Reconciler/`, `TransactionKit/` or `YNAB Reconciler.xcodeproj/`, so docs-only
-merges don't build. It can also be started by hand: App Store Connect > Xcode
-Cloud > YNAB Reconciler > Start Build. After a build the coordinator tells the
-owner to update the phone and what to check. App Store release still needs the
-owner.
+Builds come from the owner's Mac. The coordinator uploads after a merge that
+changes the app, without asking, and then tells the owner to update the phone
+and what to check. If more plans are about to merge the same day, one upload
+after the last is enough. Docs-only merges get none. App Store release still
+needs the owner. Merge only what the testers may have, and if a build needs a
+server change, that is deployed first.
 
-- **Build numbers** are whole numbers that Xcode Cloud counts up from
-  20261231, shared with the "Pull Requests" workflow. The next one is under
-  Xcode Cloud > Settings > Build Number and can only be raised.
-- **Signing** uses the certificates Xcode Cloud makes itself ("Distribution
-  Managed (Xcode Cloud)"). An accent in the Apple team name breaks them with
-  "Invalid Signature" (ITMS-90035), which is why the name is "Gabriel
-  Fernandez".
-- **Fallback:** if Xcode Cloud can't build, and only with the owner's approval
-  or their "upload TestFlight builds on your own", start a short Remote Control
-  session when the Mac is free (no plan's agent running, tree clean): "Run
-  `scripts/testflight.sh` (or with `.sync/main.bundle` if origin isn't
-  reachable) and report its last lines. If it fails, stop and report its
-  output." `--no-upload` is a dry run. Its build number is the UTC time
-  (`YYYYMMDD.HHMM`), so afterwards raise Xcode Cloud's next build number above
-  it, or later cloud builds will count as older.
-- The coding agent never runs the script while implementing a plan.
+- When no plan's agent is running in this app and the tree is clean, start a
+  short Remote Control session: "Run `scripts/testflight.sh` (or with
+  `.sync/main.bundle` if origin isn't reachable) in the background, check its
+  output every 60 s, and report its last lines. If it fails, stop and report
+  its output."
+- It syncs a clean `main`, archives the Release build for each of the app's
+  platforms, uploads it with the Apple account signed in to Xcode, and deletes
+  the archive. `--no-upload` is a dry run; `--only macOS` retries one platform.
+- **One app at a time.** The owner's apps share one Mac, and two apps' tests at
+  once use up its memory. `scripts/test.sh` and `scripts/testflight.sh` wait for
+  each other across all the apps (`scripts/mac-lock.sh`), so run heavy work only
+  through them. "Waiting for ..." is normal; exit 75 means it gave up after an
+  hour, so try again later.
+- **Build numbers** are `N.M`: N is the last build that Xcode Cloud uploaded
+  (`scripts/cloud-build-number`), and M is a clock that always grows. Every Mac
+  build is above all earlier ones and below Xcode Cloud's next one.
+- The coding agent never runs it while implementing a plan.
+
+## When the Mac isn't available
+
+Xcode Cloud is the backup. It has 25 free hours a month for all the owner's
+apps together, so nothing starts it on its own: no pull request, no merge.
+
+- **When:** Remote Control can't reach the Mac and the work can't wait, or the
+  Mac itself is the problem (disk full, signing, Xcode broken). Never because
+  tests failed, and never to skip the queue. If it can wait until the Mac is
+  back, wait.
+- **Tests:** from the cloud clone, push the commit to test to a branch named
+  `cloud-check/<short name>`. The "Pull Requests" workflow tests it, and its
+  check shows on the pull request, because it is the same commit.
+- **TestFlight:** push `main`'s commit to `cloud-upload/<short name>`. The
+  "TestFlight" workflow archives and uploads it.
+- **Afterwards:** delete the `cloud-...` branch. After an upload, put its build
+  number (TestFlight or the workflow shows it) in `scripts/cloud-build-number`
+  through a pull request, before the next upload from the Mac. If this is
+  forgotten, App Store Connect refuses the next Mac upload as too low; nothing
+  else breaks.
+- **If the hours are used up,** Xcode Cloud doesn't build. Wait for the Mac;
+  never buy hours without the owner's word.
 
 ## Response file format
 
@@ -380,12 +433,14 @@ Anything done differently from the plan, and why. "None" if none.
 ## Verification
 - Build: succeeded / failed on iPhone 18 Pro. Warnings in changed files: none / list.
 - Release build: succeeded / failed.
-- Engine tests: N passed, N failed (name any failures).
-- App tests: N passed, N failed (name any failures; list tests added).
-- Simulator checks (<simulator name>):
-  1. <criterion> — pass / fail — [screenshot](NNN-short-name/01-....png)
+- Core tests: N passed, N failed (name any failures), or "no core package".
+- App tests, whole unit plan on the finished code: N passed, N failed (name
+  any failures; list tests added). On the Mac too, if the app has a Mac version.
+- Simulator checks (iPhone 18 Pro):
+  1. <criterion> — pass / fail
   2. ...
-- Accessibility: largest text size and Dark Mode screenshots per screen;
+- Screenshots, one per changed screen: [<screen>](NNN-short-name/01-....png)
+- Accessibility: largest text size and Dark Mode checked per screen;
   missing labels or layout problems: none / list.
 - Strings: all new user-facing strings in the String Catalog: yes / list.
 
@@ -407,13 +462,13 @@ app's folder, with this prompt for each plan. If Remote Control isn't
 available, it gives the owner the same prompt to paste into Xcode's agent.
 
 > Implement `plans/NNN-short-name.md`. Follow `plans/README.md` exactly: read
-> the plan, ARCHITECTURE.md and SPEC.md (if the plan touches the engine)
-> first; do only what the plan says, and if anything is unclear or
+> the plan, ARCHITECTURE.md, DESIGN.md, SPEC.md (if present) and the
+> SCREENS.md states the plan names first; do only what the plan says, and if anything is unclear or
 > contradicts the code, implement what is unambiguous and stop with Open
 > questions. Show your step plan and progress lines. Open the project in
 > Xcode with `XcodeOpenWorkspace` and use Xcode's tools as described under
 > "Tools on the Mac", but run tests only through `scripts/test.sh`. Run every verification
-> step and screenshot every acceptance criterion on a named simulator into
+> step on a named simulator and save one screenshot per changed screen into
 > `plans/NNN-short-name/`. Do not commit, push or switch branches. When done,
 > write `plans/NNN-short-name.response.md` in the format from
 > `plans/README.md` and give the same text as your final report.

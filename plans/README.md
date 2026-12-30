@@ -36,12 +36,12 @@ code looks the way it does stays next to the code.
   merged: its work continues on `plan/014-review-token`, copied from the old
   `wip-014-review-token` branch. Lettered revisions (`011b`) still work as
   before.
-- **TestFlight:** only `scripts/testflight.sh` (chosen 2026-12-21). No hand
-  archives and no Xcode Cloud Release workflow: the script's `YYYYMMDD.HHMM`
-  build numbers would make their lower numbers fail. `CURRENT_PROJECT_VERSION`
-  stays at 4 in the project and is never bumped by a plan again.
-- **Checks:** until an Xcode Cloud pull-request workflow exists, a pull
-  request's checks are the agent's verification in its response file.
+- **TestFlight:** Xcode Cloud's "TestFlight" workflow (since 2026-12-30), with
+  `scripts/testflight.sh` as the fallback; no hand archives. See "TestFlight
+  builds". `CURRENT_PROJECT_VERSION` stays at 4 in the project and is never
+  bumped by a plan.
+- **Checks:** Xcode Cloud's "Pull Requests" workflow runs the app tests on
+  every pull request into `main` that changes app code.
 
 ## The loop
 
@@ -81,15 +81,15 @@ this loop.
    pull request in the format below. Not good: a follow-up plan, either a lettered revision
    (`NNNb-...`) on the same branch for a fix to the same plan, or the next
    number for new work.
-5. **Merge.** Xcode Cloud tests the pull request (once its workflow exists). A failure becomes a fix
+5. **Merge.** Xcode Cloud tests the pull request. A failure becomes a fix
    plan on the same branch. The owner merges when it's green, or the
    coordinator does if the owner has said "merge when green" (merge by API;
    auto-merge is off on free private repos). A pull request that changes only docs or plans needs no
    checks: Xcode Cloud's workflow only runs when app code changes. The Mac
    goes back to a clean, current `main` (`scripts/mac-git.sh sync main`),
    and the thread that merged updates `ROADMAP.md`, project memory and the
-   status dashboard. When `main` is worth a TestFlight build, the
-   coordinator asks to upload one (see "TestFlight builds").
+   status dashboard. A merge that changes app code also starts
+   a TestFlight build (see "TestFlight builds").
 
 A milestone in `ROADMAP.md` is a group of plans. It closes when the owner
 has checked its last plan on the phone and says so.
@@ -335,26 +335,30 @@ The loop with it:
 
 ## TestFlight builds
 
-The coordinator decides when `main` is worth a TestFlight build and asks the
-owner before uploading it to internal testing, unless the owner has said
-"upload TestFlight builds on your own"; then it uploads without asking and
-tells the owner in advance when the next upload is planned (usually at a
-milestone's end). Either way it then tells the owner to update the phone and
-what to check. App Store release still needs the
-owner. Builds come from the Mac, so they work even when Xcode Cloud's
-Release workflow can't run:
+Xcode Cloud's "TestFlight" workflow builds `main` and sends it to the internal
+groups Me and Family. It starts by itself when a merge changes `YNAB
+Reconciler/`, `TransactionKit/` or `YNAB Reconciler.xcodeproj/`, so docs-only
+merges don't build. It can also be started by hand: App Store Connect > Xcode
+Cloud > YNAB Reconciler > Start Build. After a build the coordinator tells the
+owner to update the phone and what to check. App Store release still needs the
+owner.
 
-- When the Mac is free (no plan's agent running, tree clean), start a short
-  Remote Control session: "Run `scripts/testflight.sh` (or with
-  `.sync/main.bundle` if origin isn't reachable) and report its last lines.
-  If it fails, stop and report its output."
-- The script syncs a clean `main`, archives the Release build with the
-  build number set to the UTC time (`YYYYMMDD.HHMM`, never committed),
-  uploads it with the Apple account signed in to Xcode, and deletes the
-  archive. `--no-upload` is a dry run.
-- The coding agent never runs it while implementing a plan.
-- Worth a build: a merged plan the owner should see on the phone, or a fix
-  they're waiting for. Not for docs-only merges.
+- **Build numbers** are whole numbers that Xcode Cloud counts up from
+  20261231, shared with the "Pull Requests" workflow. The next one is under
+  Xcode Cloud > Settings > Build Number and can only be raised.
+- **Signing** uses the certificates Xcode Cloud makes itself ("Distribution
+  Managed (Xcode Cloud)"). An accent in the Apple team name breaks them with
+  "Invalid Signature" (ITMS-90035), which is why the name is "Gabriel
+  Fernandez".
+- **Fallback:** if Xcode Cloud can't build, and only with the owner's approval
+  or their "upload TestFlight builds on your own", start a short Remote Control
+  session when the Mac is free (no plan's agent running, tree clean): "Run
+  `scripts/testflight.sh` (or with `.sync/main.bundle` if origin isn't
+  reachable) and report its last lines. If it fails, stop and report its
+  output." `--no-upload` is a dry run. Its build number is the UTC time
+  (`YYYYMMDD.HHMM`), so afterwards raise Xcode Cloud's next build number above
+  it, or later cloud builds will count as older.
+- The coding agent never runs the script while implementing a plan.
 
 ## Response file format
 

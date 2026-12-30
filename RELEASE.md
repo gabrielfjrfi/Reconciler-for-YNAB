@@ -13,15 +13,14 @@ Details in project memory, not here.
 ## App Store Connect
 - [x] App record created with the final bundle ID and name
       (`com.gabrielfjrfi.YNABreconcile`, "Reconciler for YNAB").
-- [ ] Xcode Cloud pull request workflow running tests (see the template's
-      `SETUP.md`), with no Release workflow: TestFlight builds come only from
+- [x] Xcode Cloud workflows: "Pull Requests" runs the tests, and "TestFlight"
+      (since 2026-12-30) sends `main` to internal testing. The fallback is
       `scripts/testflight.sh` on the Mac.
 - [x] Internal TestFlight testing on my own phone for at least a week
       (group "Me", builds 1-4).
 - [ ] * Version (`MARKETING_VERSION`) set for this release (1.0); build numbers
-      are the upload time (`scripts/testflight.sh`), never committed. Builds
-      1-4 were archived by hand with committed numbers; from 2026-12-21 every
-      upload goes through the script, never a hand archive or Xcode Cloud.
+      come from Xcode Cloud and are never committed. Builds 1-4 were archived
+      by hand, and those from 2026-12-21 to 2026-12-29 came from the script.
 
 ## Privacy and legal
 - [x] `PrivacyInfo.xcprivacy` lists every required-reason API used

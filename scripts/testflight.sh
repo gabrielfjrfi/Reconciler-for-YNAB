@@ -1,15 +1,15 @@
 #!/bin/bash
-# Archive main and upload it to TestFlight (internal testing), run by the
-# Remote Control agent on the owner's Mac. The coordinator decides when main
-# is worth a TestFlight build and uploads without asking; App Store release
-# still needs the owner (DRIVING.md). Works without Xcode Cloud's Release
-# workflow, using the Apple account signed in to Xcode on the Mac.
+# Fallback for when Xcode Cloud's TestFlight workflow can't build (see
+# "TestFlight builds" in plans/README.md). Archive main and upload it to
+# TestFlight (internal testing), run by the Remote Control agent on the
+# owner's Mac with the Apple account signed in to Xcode. Afterwards, raise
+# Xcode Cloud's next build number above the one used here.
 #
 #   scripts/testflight.sh [--no-upload] [.sync/main.bundle]
 #
 # 1. scripts/mac-git.sh sync main [bundle]: clean tree, current main.
-# 2. Build number = UTC time (YYYYMMDD.HHMM), always above any earlier
-#    build; passed on the command line, never committed.
+# 2. Build number = UTC time (YYYYMMDD.HHMM), from 2027 above the cloud
+#    builds; passed on the command line, never committed.
 # 3. xcodebuild archive (Release, generic iOS device, automatic signing).
 # 4. xcodebuild -exportArchive with destination "upload": App Store
 #    Connect, where the build reaches internal testers once processed.

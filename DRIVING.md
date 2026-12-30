@@ -18,12 +18,12 @@ it to follow this file.
 | `fix: <what's wrong>` / `change: <what>` | A lite plan for small things, a full plan for bigger ones. Same flow as `next`. |
 | `review NNN` | Happens on its own when the coding agent finishes; say it to re-run a review. The coordinator checks the work, sends anything wrong back as a follow-up plan, or opens a pull request with screenshots of every acceptance criterion. |
 | `merge` (or merge it yourself on GitHub) | Once its checks are green. If you've said "merge when green", the coordinator merges on its own. |
-| `testflight` | Uploads current `main` to internal testing from your Mac. If you've said "upload TestFlight builds on your own", the coordinator does it when `main` is worth a build. |
+| `testflight` | Starts a TestFlight build of current `main` in Xcode Cloud. You rarely need it: every merge that changes app code already starts one. |
 | `status` | The status dashboard's link and a one-line summary: current milestone, open pull request, open questions for you, what's next. |
 | `release` | The coordinator works through `RELEASE.md`, fills in everything it can, and gives you a short list of what only you can do in App Store Connect. |
 
 Your only manual steps are looking at the pull request screenshots, merging,
-approving TestFlight uploads, and trying the builds on your phone (the
+and trying the builds on your phone (the
 coordinator merges and uploads on its own once you've said so; see "What it
 asks you"). While a plan runs, keep your Mac
 awake with the Claude desktop app open, and click Allow the first time Xcode
@@ -45,10 +45,10 @@ asks about a new app's project.
   your Mac runs only through `scripts/mac-git.sh` in the Remote Control
   session (`plans/README.md`, "Git on the Mac"), so you never get a "delete
   files in this folder" prompt.
-- Decides when `main` is worth a TestFlight build and asks you before
-  uploading it to internal testing with `scripts/testflight.sh` on your Mac
-  (or just uploads, if you've opted in). Afterwards it tells you to update
-  your phone and what to check.
+- Follows the TestFlight build that Xcode Cloud makes after each merge that
+  changes app code, then tells you to update your phone and what to check. If
+  Xcode Cloud can't build, it asks before uploading from your Mac with
+  `scripts/testflight.sh` (or just uploads, if you've opted in).
 - Chooses lite or full plans, and splits work so each pull request is small
   enough to judge from its screenshots.
 - Reads Xcode Cloud results. A failure becomes a fix plan without asking you,

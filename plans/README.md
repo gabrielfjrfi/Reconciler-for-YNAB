@@ -4,7 +4,7 @@ Changes are planned in one place and implemented in another. Every plan and
 every implementation report lives in this folder, so the history of *why* the
 code looks the way it does stays next to the code.
 
-**Process version: 2026-12-30** (from `gabrielfjrfi/ios-app-template`). The
+**Process version: 2026-12-30.2** (from `gabrielfjrfi/ios-app-template`). The
 hub project rolls out changes; update this line when you apply one.
 
 ## This app
@@ -246,10 +246,10 @@ Follow these whenever you implement a plan.
    tools (see "Tools on the Mac" below).
    - **Build** the `YNAB Reconciler` scheme for an iPhone simulator. Read the build
      log and list every warning in files you changed, or "none".
-   - **Release build:** also build `YNAB Reconciler` with the Release configuration
-     for an iPhone simulator. It must succeed.
+   - **Release build:** `scripts/test.sh release` (and
+     `scripts/test.sh --mac release` for a Mac app). It must succeed.
    - **Core tests** (only if the app has a core package):
-     `swift test --package-path TransactionKit`. All pass.
+     `scripts/test.sh core`. All pass.
    - **App tests:** only through `scripts/test.sh` (never Xcode's
      `RunAllTests`/`RunSomeTests`). Build once with `scripts/test.sh build`,
      and while working run only the suites you touch
@@ -294,10 +294,10 @@ on the `.xcodeproj` (the first time for an app, the owner clicks Allow).
 
 - **Build and issues:** `BuildProject`, then `GetBuildLog` and
   `XcodeListNavigatorIssues` for warnings.
-- **Release build:** `xcodebuild -scheme 'YNAB Reconciler' -configuration Release
-  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build`.
+- **Release build:** `scripts/test.sh release`, not a bare `xcodebuild`, so it
+  waits its turn with the other apps.
 - **Tests:** `scripts/test.sh` only (it pins the simulator), and
-  `swift test --package-path TransactionKit` for the core, if there is one.
+  `scripts/test.sh core` for the core package, if there is one.
   Never `RunSomeTests` / `RunAllTests`: they use the active destination,
   which can be the owner's phone; `.claude/settings.json` blocks them.
 - **Previews:** `RenderPreview` to check a SwiftUI view quickly. A preview is
@@ -403,12 +403,16 @@ apps together, so nothing starts it on its own: no pull request, no merge.
 - **Tests:** from the cloud clone, push the commit to test to a branch named
   `cloud-check/<short name>`. The "Pull Requests" workflow tests it, and its
   check shows on the pull request, because it is the same commit.
-- **TestFlight:** push `main`'s commit to `cloud-upload/<short name>`. The
-  "TestFlight" workflow archives and uploads it.
-- **Afterwards:** delete the `cloud-...` branch. After an upload, put its build
-  number (TestFlight or the workflow shows it) in `scripts/cloud-build-number`
-  through a pull request, before the next upload from the Mac. If this is
-  forgotten, App Store Connect refuses the next Mac upload as too low; nothing
+- **TestFlight:** push `main`'s commit to `cloud-upload/main`, always the same
+  branch (`git push origin origin/main:refs/heads/cloud-upload/main`). The
+  "TestFlight" workflow archives and uploads it. To upload the same commit
+  again, use the workflow's Manual Start.
+- **Leave the `cloud-...` branches there.** They start nothing until someone
+  pushes to them, and Claude can't delete remote branches, so don't ask the
+  owner to.
+- **After an upload,** put its build number (TestFlight or the workflow shows
+  it) in `scripts/cloud-build-number` through a pull request, before the next
+  upload from the Mac. If this is forgotten, App Store Connect refuses the next Mac upload as too low; nothing
   else breaks.
 - **If the hours are used up,** Xcode Cloud doesn't build. Wait for the Mac;
   never buy hours without the owner's word.

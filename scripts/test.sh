@@ -5,6 +5,8 @@
 # whatever destination is active, including the owner's phone.
 #
 #   scripts/test.sh build                  build-for-testing (the scheme's default tests)
+#   scripts/test.sh release                Release build for the same destination, no tests
+#   scripts/test.sh core                   the core package's tests (swift test)
 #   scripts/test.sh Suite1 Suite2 …        test-without-building, one -only-testing per name
 #   scripts/test.sh --plan <Full> …        the same on another test plan (build it with `--plan <Full> build` first)
 #   scripts/test.sh --plan <Full>          the whole of that plan, no -only-testing
@@ -28,11 +30,12 @@ SCHEME="YNAB Reconciler"
 UNIT_TARGET="YNAB ReconcilerTests"
 UI_TARGET="YNAB ReconcilerUITests"   # no UI test target yet
 SIMULATOR="iPhone 18 Pro"   # the same one every plan uses
+CORE_PACKAGE="TransactionKit"  # the core package's folder; empty if there is none
 MAC_SCHEME=""                  # --mac only: the Mac app's scheme and unit test
 MAC_UNIT_TARGET=""             # target; empty if they are the same as above
 
 cd "$(git rev-parse --show-toplevel)"
-case "$PROJECT$SCHEME$UNIT_TARGET$SIMULATOR" in *"<"*) echo "test.sh: fill in the names at the top of this script" >&2; exit 2 ;; esac
+case "$PROJECT$SCHEME$UNIT_TARGET$SIMULATOR$CORE_PACKAGE" in *"<"*) echo "test.sh: fill in the names at the top of this script" >&2; exit 2 ;; esac
 
 destination="platform=iOS Simulator,name=$SIMULATOR"
 where="$SIMULATOR simulator"
@@ -58,9 +61,20 @@ common=(
 
 [[ -z "$plan" ]] || common+=(-testPlan "$plan")
 
+command=(xcodebuild)
 if [[ "${1:-}" == "build" ]]; then
     action=(build-for-testing)
     label="build"
+elif [[ "${1:-}" == "release" ]]; then
+    action=(build -configuration Release)
+    label="release"
+elif [[ "${1:-}" == "core" ]]; then
+    [[ -n "$CORE_PACKAGE" ]] || { echo "test.sh: this app has no core package (CORE_PACKAGE is empty)" >&2; exit 2; }
+    command=(swift test)
+    action=(--package-path "$CORE_PACKAGE")
+    common=()
+    where="this Mac"
+    label="core"
 else
     action=(test-without-building)
     for name in "$@"; do
@@ -77,15 +91,15 @@ fi
 
 logs="${TMPDIR:-/tmp}/$SCHEME-tests"
 mkdir -p "$logs"
-log="$logs/$(date +%Y%m%d-%H%M%S)-${where// /-}-${plan:-default}-$label.log"
+log="$logs/$(date +%Y%m%d-%H%M%S)-${where// /-}-${plan:-default}-$label-$$.log"
 echo "log: $log"
 echo "destination: $where, test plan ${plan:-(scheme default)}"
 
 source scripts/mac-lock.sh
-mac_lock "$SCHEME tests"
+mac_lock "$SCHEME $label"
 
 status=0
-xcodebuild "${action[@]}" "${common[@]}" 9>&- > "$log" 2>&1 || status=$?
+"${command[@]}" "${action[@]}" ${common[@]+"${common[@]}"} 9>&- > "$log" 2>&1 || status=$?
 
 # Swift Testing's and XCTest's totals (empty "Executed 0 tests" lines left
 # out), or the build's result.

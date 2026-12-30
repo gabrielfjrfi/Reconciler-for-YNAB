@@ -47,11 +47,11 @@ have them; `plans/README.md` ("Tools on the Mac") says how.
   start, then one line per finished step ("✓ 3/7 Settings screen — next:
   tests"). Start long runs in the background and check their log every
   15–60 s, posting one line per check; never a fixed sleep of minutes.
-- App tests run only through `scripts/test.sh`, never on a device. While
-  working, build once and run only the suites you touch; at the end of the
-  plan, the whole unit plan once on the finished code. If the script says it is
-  waiting for another app, wait: one app at a time uses this Mac. Engine tests
-  run with `swift test --package-path TransactionKit`.
+- Tests, the Release build (`scripts/test.sh release`) and the engine tests
+  (`scripts/test.sh core`) run only through `scripts/test.sh`, never on a
+  device. While working, build once and run only the suites you touch; at the
+  end of the plan, the whole unit plan once on the finished code. If the script
+  says it is waiting for another app, wait: one app at a time uses this Mac.
 - Tests never read repo files through `#filePath` or absolute paths: Xcode
   Cloud runs them without the source. Test data goes in the test bundle as
   resources (the engine's `TestResources/`, the app's `SampleData/`).

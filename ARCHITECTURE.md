@@ -261,6 +261,11 @@ App tests (Swift Testing) are in `YNAB ReconcilerTests/` and run through
 `scripts/test.sh` on the iPhone 18 Pro simulator. They load data from the app
 bundle (`SampleData/`), never from repo paths.
 
+A pull request is green when the whole unit plan, the engine tests and the
+Release build pass on the owner's Mac. TestFlight builds are uploaded from the
+Mac too, and their build numbers are set at upload. Xcode Cloud is the backup,
+started only when the Mac isn't available. Details: `plans/README.md`.
+
 ## Deliberately out of scope for v1
 
 Multiple accounts on either side, amount corrections pushed via `PATCH`,

@@ -16,16 +16,14 @@ it to follow this file.
 | `new app: <idea>` | Interview first: at most three questions a round, each with a recommended answer, nothing written until the idea is clear (one round is enough if it already is). Then `PRODUCT.md` (and `SCREENS.md`, `ROADMAP.md` if the app needs them) for you to approve in one go. Then the design step: mockups of the main screens and a draft app icon for you to react to, then a design plan that builds them into a small style guide in code (colours, type, spacing, shared components, icons) that every screen uses (`DESIGN.md`). Plan 001 can run meanwhile; feature plans come after the design plan. |
 | `next` | The coordinator picks the next step from `ROADMAP.md`, writes the plan, and starts the coding agent on your Mac (Claude Code through Remote Control, using Xcode's build, test and preview tools). When the agent reports back, the coordinator reviews on its own. |
 | `fix: <what's wrong>` / `change: <what>` | A lite plan for small things, a full plan for bigger ones. Same flow as `next`. |
-| `review NNN` | Happens on its own when the coding agent finishes; say it to re-run a review. The coordinator checks the work, sends anything wrong back as a follow-up plan, or opens a pull request with screenshots of every acceptance criterion. |
-| `merge` (or merge it yourself on GitHub) | Once its checks are green. If you've said "merge when green", the coordinator merges on its own. |
-| `testflight` | Starts a TestFlight build of current `main` in Xcode Cloud. You rarely need it: every merge that changes app code already starts one. |
-| `status` | The status dashboard's link and a one-line summary: current milestone, open pull request, open questions for you, what's next. |
+| `review NNN` | Happens on its own when the coding agent finishes; say it to re-run a review. The coordinator checks the work, sends anything wrong back as a follow-up plan, or opens a pull request with one screenshot per changed screen. |
+| `merge` | Not needed: the coordinator merges every pull request once its tests pass. |
+| `testflight` | Rarely needed: the coordinator uploads from your Mac after every merge that changes the app. Say it for an extra build. |
+| `status` | A short summary: what's being built, open pull request, latest TestFlight build, open questions for you, what's next. |
 | `release` | The coordinator works through `RELEASE.md`, fills in everything it can, and gives you a short list of what only you can do in App Store Connect. |
 
-Your only manual steps are looking at the pull request screenshots, merging,
-and trying the builds on your phone (the
-coordinator merges and uploads on its own once you've said so; see "What it
-asks you"). While a plan runs, keep your Mac
+Your only manual step is trying the TestFlight builds on your phone. While a
+plan runs, keep your Mac
 awake with the Claude desktop app open, and click Allow the first time Xcode
 asks about a new app's project.
 
@@ -45,13 +43,14 @@ asks about a new app's project.
   your Mac runs only through `scripts/mac-git.sh` in the Remote Control
   session (`plans/README.md`, "Git on the Mac"), so you never get a "delete
   files in this folder" prompt.
-- Follows the TestFlight build that Xcode Cloud makes after each merge that
-  changes app code, then tells you to update your phone and what to check. If
-  Xcode Cloud can't build, it asks before uploading from your Mac with
-  `scripts/testflight.sh` (or just uploads, if you've opted in).
+- Merges each pull request once its tests pass on your Mac, and uploads `main`
+  to TestFlight from there (`scripts/testflight.sh`) after a merge that changes
+  the app. Then it tells you to update your phone and what to check.
+- Uses Xcode Cloud only when your Mac isn't available: its 25 free hours a
+  month are shared by all your apps (`plans/README.md`).
 - Chooses lite or full plans, and splits work so each pull request is small
   enough to judge from its screenshots.
-- Reads Xcode Cloud results. A failure becomes a fix plan without asking you,
+- Reads the test results. A failure becomes a fix plan without asking you,
   unless the fix needs a product decision.
 - Keeps project memory current after every step: one file with the decision
   log and plan status, one with the Mac↔GitHub sync steps. Your standing
@@ -60,11 +59,8 @@ asks about a new app's project.
   it once its pull request merges and nothing is left for you; follow-up
   work starts a fresh thread with a short handoff. Deletes scratch files
   (bundles, logs, worktrees) once they're no longer needed.
-- Keeps a one-page status dashboard (a Claude artifact, linked from project
-  memory); the thread that merges refreshes it: milestones from `ROADMAP.md`
-  with their plans, the open pull request and its checks, open questions
-  for you, the latest TestFlight build, and what's next. It is the only
-  tracker.
+- Optional, if you ask for it: a one-page status dashboard (a Claude artifact,
+  linked from project memory), refreshed by the thread that merges.
 - Makes technical decisions itself (architecture, libraries from Apple's SDKs,
   file layout, test design) and mentions them in one line in the pull
   request.
@@ -75,12 +71,10 @@ Only these, as a short question with a recommended answer:
 - Product decisions: what a feature does, what's in or out of v1, wording the
   user sees, how it looks (the mockups and app icon), anything that changes
   `PRODUCT.md` or the mockups.
-- Approvals for steps that can't be undone or cost money: merging, a
-  TestFlight upload, App Store submission, paid services, adding
-  a third-party dependency, deleting data or files outside the plan.
-  Merging and TestFlight uploads stop needing approval once you say "merge
-  when green" or "upload TestFlight builds on your own" for that app; the
-  coordinator saves that in project memory with the date.
+- Approvals for steps that can't be undone or cost money: App Store
+  submission and release, paid services (Xcode Cloud hours too), server
+  deploys, adding a third-party dependency, deleting data or files outside the
+  plan. Merging and TestFlight uploads need no approval.
 - Things only you can do: Apple Developer and App Store Connect settings,
   signing, account keys, testing on your phone.
 
@@ -90,8 +84,7 @@ that can be undone.
 
 ## Deliberately not part of this
 
-No sprints, estimates, story points, ticket trackers or burndown; the
-one-page dashboard is the only tracker. No
+No sprints, estimates, story points, ticket trackers or burndown. No
 analytics or crash SDKs. No staging or multiple environments: Debug with
 fake data, then TestFlight, then the App Store. If something here starts
 costing you time, say so and the coordinator trims it.

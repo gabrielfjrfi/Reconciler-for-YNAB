@@ -8,6 +8,11 @@
 #   scripts/test.sh Suite1 Suite2 …        test-without-building, one -only-testing per name
 #   scripts/test.sh --plan <Full> …        the same on another test plan (build it with `--plan <Full> build` first)
 #   scripts/test.sh --plan <Full>          the whole of that plan, no -only-testing
+#   scripts/test.sh --mac …                any of the above on this Mac (platform=macOS),
+#                                          for an app that has a Mac version
+#
+# Only one app builds or tests on this Mac at a time: it waits its turn
+# (scripts/mac-lock.sh; exit 75 after an hour of waiting).
 #
 # A name without "/" goes to the unit test target, or to the UI test target
 # when it ends in "UITests"; a name with "/" is used as it is
@@ -16,16 +21,28 @@
 # call this script rather than building xcodebuild argument strings by hand.
 set -euo pipefail
 
-# Filled in for this app by the template migration.
+# Filled in for this app.
 PROJECT="YNAB Reconciler.xcodeproj"   # or -workspace: change PROJECT_FLAG too
 PROJECT_FLAG="-project"
 SCHEME="YNAB Reconciler"
 UNIT_TARGET="YNAB ReconcilerTests"
 UI_TARGET="YNAB ReconcilerUITests"   # no UI test target yet
 SIMULATOR="iPhone 18 Pro"   # the same one every plan uses
+MAC_SCHEME=""                  # --mac only: the Mac app's scheme and unit test
+MAC_UNIT_TARGET=""             # target; empty if they are the same as above
 
 cd "$(git rev-parse --show-toplevel)"
 case "$PROJECT$SCHEME$UNIT_TARGET$SIMULATOR" in *"<"*) echo "test.sh: fill in the names at the top of this script" >&2; exit 2 ;; esac
+
+destination="platform=iOS Simulator,name=$SIMULATOR"
+where="$SIMULATOR simulator"
+if [[ "${1:-}" == "--mac" ]]; then
+    destination="platform=macOS"
+    where="this Mac"
+    SCHEME="${MAC_SCHEME:-$SCHEME}"
+    UNIT_TARGET="${MAC_UNIT_TARGET:-$UNIT_TARGET}"
+    shift
+fi
 
 plan=""   # empty: the scheme's own test settings (no .xctestplan needed)
 if [[ "${1:-}" == "--plan" ]]; then
@@ -36,7 +53,7 @@ fi
 common=(
     "$PROJECT_FLAG" "$PROJECT"
     -scheme "$SCHEME"
-    -destination "platform=iOS Simulator,name=$SIMULATOR"
+    -destination "$destination"
 )
 
 [[ -z "$plan" ]] || common+=(-testPlan "$plan")
@@ -60,12 +77,15 @@ fi
 
 logs="${TMPDIR:-/tmp}/$SCHEME-tests"
 mkdir -p "$logs"
-log="$logs/$(date +%Y%m%d-%H%M%S)-${plan:-default}-$label.log"
+log="$logs/$(date +%Y%m%d-%H%M%S)-${where// /-}-${plan:-default}-$label.log"
 echo "log: $log"
-echo "destination: $SIMULATOR simulator, test plan ${plan:-(scheme default)}"
+echo "destination: $where, test plan ${plan:-(scheme default)}"
+
+source scripts/mac-lock.sh
+mac_lock "$SCHEME tests"
 
 status=0
-xcodebuild "${action[@]}" "${common[@]}" > "$log" 2>&1 || status=$?
+xcodebuild "${action[@]}" "${common[@]}" 9>&- > "$log" 2>&1 || status=$?
 
 # Swift Testing's and XCTest's totals (empty "Executed 0 tests" lines left
 # out), or the build's result.

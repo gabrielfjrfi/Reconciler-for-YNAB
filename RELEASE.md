@@ -15,9 +15,10 @@ Details in project memory, not here.
       (`com.gabrielfjrfi.YNABreconcile`, "Reconciler for YNAB").
 - [ ] * The whole unit plan passes on the release commit (`scripts/test.sh` on
       the Mac).
-- [ ] TestFlight builds upload from the Mac (`scripts/testflight.sh`), and both
+- [x] TestFlight builds upload from the Mac (`scripts/testflight.sh`), and both
       Xcode Cloud backup workflows ("Pull Requests" and "TestFlight") have
-      worked once from a `cloud-check/` and a `cloud-upload/` branch.
+      worked once from a `cloud-check/` and a `cloud-upload/` branch
+      (2026-12-30: builds 20261231.523430 and 20261233).
 - [x] Internal TestFlight testing on my own phone for at least a week
       (group "Me", builds 1-4).
 - [ ] * Version (`MARKETING_VERSION`) set for this release (1.0); build numbers

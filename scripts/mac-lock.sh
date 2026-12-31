@@ -8,6 +8,9 @@
 # each keeps a ticket that it renews while it waits, and a ticket nobody has
 # renewed for two minutes no longer counts. Start xcodebuild with `9>&-`, or
 # something it leaves running would keep the lock.
+#
+# While a job waits or runs, the Mac doesn't go to sleep by itself. That can't
+# help a Mac whose lid is closed on battery.
 MAC_LOCK_FILE="${MAC_LOCK_FILE:-$HOME/Library/Caches/ios-apps-build.lock}"
 MAC_LOCK_WAIT="${MAC_LOCK_WAIT:-3600}"   # seconds before giving up
 
@@ -20,6 +23,7 @@ mac_lock_owner() {
 
 mac_lock() {
   local what="$1" waited=0 queue="$MAC_LOCK_FILE.queue" ticket first
+  if command -v caffeinate >/dev/null; then caffeinate -i -w $$ >/dev/null 2>&1 & fi
   if ! command -v perl >/dev/null; then
     echo "mac-lock: no perl here, so no lock; check that no other app is building" >&2
     return 0

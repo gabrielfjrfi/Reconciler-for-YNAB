@@ -14,7 +14,8 @@ and the shared look is in `YNAB Reconciler/AppTheme.swift`.
 **All work is driven by plans** (full or lite). Before changing anything, read
 [`plans/README.md`](plans/README.md) and follow its rules: implement only the
 plan you were given, never modify `TransactionKit/` unless the plan says so,
-verify with the build, tests and simulator checks, never commit or push, and
+verify with the build, tests and simulator checks, commit and push only the
+plan's branch and only with `scripts/mac-git.sh`, and
 write your report to `plans/NNN-name.response.md` as well as in the chat.
 Use Xcode's MCP tools (`mcp__xcode__*`) for building and previews when you
 have them; `plans/README.md` ("Tools on the Mac") says how.
@@ -55,11 +56,20 @@ have them; `plans/README.md` ("Tools on the Mac") says how.
 - Tests never read repo files through `#filePath` or absolute paths: Xcode
   Cloud runs them without the source. Test data goes in the test bundle as
   resources (the engine's `TestResources/`, the app's `SampleData/`).
+- Commit and push the plan's `plan/...` or `claude/...` branch with
+  `scripts/mac-git.sh`, as `plans/README.md` says. The owner approved this as a
+  standing rule. Plain git writes are denied so that every one goes through that
+  script, which refuses `main` and never forces.
+- Nobody is at the Mac: never wait for a confirmation or an answer
+  (`plans/README.md`, rule 10).
+- Use only the simulator that `scripts/test.sh` names. If it is stuck, run
+  `scripts/test.sh restart-simulator`.
 
 ## Never
-- Commit, push, add, stash, reset, create or switch branches (the only git
-  writes are `scripts/mac-git.sh` commands the coordinator gives you), or
-  change signing, bundle IDs or entitlements unless the plan says so.
+- Write to git in any other way: no plain `git` commit, push, add, stash, reset,
+  or creating or switching branches. Never push `main`, never force.
+- Create, clone, erase or delete a simulator.
+- Change signing, bundle IDs or entitlements unless the plan says so.
 - Use Xcode's `RunAllTests` or `RunSomeTests`: they run on whatever
   destination is active, which can be the owner's phone.
 - Change `MARKETING_VERSION` or `CURRENT_PROJECT_VERSION`; build numbers are

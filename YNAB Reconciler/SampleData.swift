@@ -83,15 +83,15 @@ extension ReconcileViewModel {
             )
         ]
 
-        // Made up, like everything here: one is used up and one is overspent.
+        // Made up, like everything here: one is short of its target, one is used up and one is overspent.
         var balances = [
-            "sample-groceries": 21_460,
-            "sample-eating-out": 4_850,
-            "sample-transport": 0,
-            "sample-bills": 38_000,
-            "sample-fun": -1_275
+            "sample-groceries": YNABCategoryBalance(cents: 21_460, isUnderfunded: false),
+            "sample-eating-out": YNABCategoryBalance(cents: 4_850, isUnderfunded: true),
+            "sample-transport": YNABCategoryBalance(cents: 0, isUnderfunded: false),
+            "sample-bills": YNABCategoryBalance(cents: 38_000, isUnderfunded: false),
+            "sample-fun": YNABCategoryBalance(cents: -1_275, isUnderfunded: false)
         ]
-        if let everydayCategory { balances[everydayCategory.id] = 9_500 }
+        if let everydayCategory { balances[everydayCategory.id] = YNABCategoryBalance(cents: 9_500, isUnderfunded: false) }
 
         let earliest = (up.map(\.date) + ynab.map(\.date)).min()
         if let earliest,

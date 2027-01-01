@@ -156,15 +156,15 @@ extension ReconcileViewModel {
         ]
     }
 
-    /// What each made-up category has left, in cents, before anything is sent.
+    /// What each made-up category has left before anything is sent.
     nonisolated fileprivate static let fakeCategoryBalances = [
-        "fake-groceries": 35_000,
-        "fake-eating-out": 6_250,
-        "fake-transport": 4_500,
-        "fake-holiday-trip": 120_000,
-        "fake-emergency": 150_000,
-        "fake-rent": 0,
-        "fake-power": -1_840
+        "fake-groceries": YNABCategoryBalance(cents: 35_000, isUnderfunded: false),
+        "fake-eating-out": YNABCategoryBalance(cents: 6_250, isUnderfunded: false),
+        "fake-transport": YNABCategoryBalance(cents: 4_500, isUnderfunded: true),
+        "fake-holiday-trip": YNABCategoryBalance(cents: 120_000, isUnderfunded: false),
+        "fake-emergency": YNABCategoryBalance(cents: 150_000, isUnderfunded: false),
+        "fake-rent": YNABCategoryBalance(cents: 0, isUnderfunded: false),
+        "fake-power": YNABCategoryBalance(cents: -1_840, isUnderfunded: false)
     ]
 
     /// Installs the made-up rows, accounts and balances as if a refresh had fetched them. With
@@ -213,7 +213,7 @@ extension ReconcileViewModel {
         entries: [YNABTransaction] = [],
         ynabAccounts: [YNABAccountSummary]? = nil,
         interest: SaverInterestReading = SaverInterestReading(),
-        categoryBalances: [String: Int] = fakeCategoryBalances
+        categoryBalances: [String: YNABCategoryBalance] = fakeCategoryBalances
     ) {
         let rows: [(id: String, description: String, cents: Int, time: String, other: String?)] = saverInterest != nil ? [
             ("fake-greengrocer", "Greengrocer", -8_420, "2027-01-04T12:00:00", nil)
@@ -326,6 +326,8 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
     private struct CategoryJSON: Encodable {
         let id: String
         let balance: Int
+        let goal_under_funded: Int
+        let goal_snoozed_at: String?
         let deleted = false
     }
 
@@ -416,11 +418,14 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
     }
 
     /// What each category has left with everything entered since.
-    var categoryBalances: [String: Int] {
+    var categoryBalances: [String: YNABCategoryBalance] {
         let entered = lock.withLock { saved }.filter { !countedIDs.contains($0.id) }
         return entered.reduce(into: ReconcileViewModel.fakeCategoryBalances) { balances, entry in
             guard let id = entry.category_id, let balance = balances[id] else { return }
-            balances[id] = balance + entry.amount / 10
+            balances[id] = YNABCategoryBalance(
+                cents: balance.cents + entry.amount / 10,
+                isUnderfunded: balance.isUnderfunded
+            )
         }
     }
 
@@ -452,7 +457,14 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
         } else if let url = request.url, url.deletingLastPathComponent().lastPathComponent == "months" {
             status = categoryAmountsFail ? 500 : 200
             body = try JSONEncoder().encode(["data": ["month": ["categories": categoryBalances.map {
-                CategoryJSON(id: $0.key, balance: $0.value * 10)
+                // Holiday trip's target needs money too, but is snoozed.
+                let isSnoozed = $0.key == "fake-holiday-trip"
+                return CategoryJSON(
+                    id: $0.key,
+                    balance: $0.value.cents * 10,
+                    goal_under_funded: $0.value.isUnderfunded || isSnoozed ? 15_000 : 0,
+                    goal_snoozed_at: isSnoozed ? "2027-01-01T00:00:00Z" : nil
+                )
             }]]])
         } else if let url = request.url, url.lastPathComponent == "transactions" {
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []

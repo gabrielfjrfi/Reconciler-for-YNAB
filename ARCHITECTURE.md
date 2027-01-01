@@ -66,6 +66,7 @@ YNAB Reconciler/ (app, SwiftUI)
   SaverInterestRows, SaverInterestView   interest to enter; each Saver's category
   SaverBalances       each Saver's balance in Up beside its YNAB account
   ReviewSheet         confirm before sending (Face ID / passcode)
+  AmountChip          what a category has left, in YNAB's colours
   SendResult          what the review card shows once everything has arrived
   SetupView           guided setup: Up token, YNAB sign-in, plan and accounts
   SettingsView        start date and Shared account; opens the next three
@@ -154,8 +155,11 @@ but can be chosen.
 The category card shows YNAB's own amount beside each category
 (`categoryBalances`, in memory only). It is for the month of today's date on the
 phone, whatever the start date, and doesn't subtract entries that haven't been
-sent. Ready to Assign shows none. If the amounts can't be read, the card has none
-and says nothing.
+sent. Ready to Assign shows none. The amount is a chip (`AmountChip`) with YNAB's own
+colours: red when overspent, yellow when its target still needs money this month,
+grey at $0.00 and green otherwise. `CategoryAmountState` decides which, in that
+order, here and on the card after a send (API.md has the rule). If the amounts
+can't be read, the card has none and says nothing.
 
 ## The picker on a phone
 
@@ -220,11 +224,12 @@ each payment in its Saver's own YNAB account. In the review it counts under the
 Savers, never under the everyday account.
 
 **What the categories have left after a send.** When everything in the review has
-arrived, the card stays open and shows each category it used: the amount now and
-what it was. "Was" is read at the check just before the create, at the same time
+arrived, the card stays open and shows each category it used: the amount now,
+as a chip, and a bar with how much of what it had is still there. VoiceOver also says
+what it was. That amount is read at the check just before the create, at the same time
 as the entries, or comes from the last refresh if that read fails. If no amount
-has changed, the app reads once more after 3 seconds. Each of these reads is tried
-once and given up after 5 seconds, so that the create stays close to its check.
+has changed (targets don't count), the app reads once more after 3 seconds. Each
+of these reads is tried once and given up after 5 seconds, so that the create stays close to its check.
 They can't stop, repeat or fail a send; without them the review closes straight
 away. The new results are installed behind the card, and the send ends
 (`completedSendCount`) when the card has gone. Without a category other than Ready

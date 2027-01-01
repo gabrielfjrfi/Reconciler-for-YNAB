@@ -1,3 +1,4 @@
+import Networking
 import SwiftUI
 import TransactionKit
 
@@ -15,46 +16,24 @@ struct SendResult: Equatable {
 struct CategoryChange: Identifiable, Equatable {
     let id: String
     let name: String
-    let cents: Int
+    let balance: YNABCategoryBalance
     /// Nil when it isn't known.
     let previousCents: Int?
-
-    /// The amount before, when there is a change to show.
-    private var changedFromCents: Int? {
-        previousCents == cents ? nil : previousCents
-    }
-
-    var previousText: String? {
-        changedFromCents.map { "was \(Money(cents: $0).dollarsInText)" }
-    }
 
     /// The amount now as a share of what it was. Nil when that says nothing: the amount before is
     /// unknown or wasn't above zero, or the amount went up.
     var remainingShare: Double? {
-        guard let previousCents, previousCents > 0, cents <= previousCents else { return nil }
-        return Double(max(cents, 0)) / Double(previousCents)
+        guard let previousCents, previousCents > 0, balance.cents <= previousCents else { return nil }
+        return Double(max(balance.cents, 0)) / Double(previousCents)
     }
 
     var spokenText: String {
-        let now = "\(name), \(Money(cents: cents).spokenLeftToSpend)"
-        guard let changedFromCents else { return now }
-        let before = changedFromCents < 0
-            ? "overspent by \(Money(cents: -changedFromCents).dollars)"
-            : Money(cents: changedFromCents).dollars
+        let now = "\(name), \(balance.spokenText)"
+        guard let previousCents, previousCents != balance.cents else { return now }
+        let before = previousCents < 0
+            ? "overspent by \(Money(cents: -previousCents).dollars)"
+            : Money(cents: previousCents).dollars
         return "\(now), was \(before)"
-    }
-}
-
-extension Money {
-    /// What a category has left, for VoiceOver.
-    var spokenLeftToSpend: String {
-        cents < 0 ? "overspent by \(Money(cents: -cents).dollars)" : "\(dollars) left to spend"
-    }
-
-    /// The colour of what a category has left: grey at zero, orange when overspent.
-    var leftToSpendStyle: AnyShapeStyle {
-        if cents < 0 { return AnyShapeStyle(AppTheme.standout) }
-        return cents == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
     }
 }
 
@@ -110,31 +89,12 @@ private struct CategoryChangeRow: View {
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
         VStack(alignment: .leading, spacing: 10) {
             layout {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(category.name)
-                    if category.cents < 0 {
-                        Text("Overspent")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                Text(category.name)
                 if !isLargeText { Spacer(minLength: 0) }
-                VStack(alignment: isLargeText ? .leading : .trailing, spacing: 2) {
-                    Text(verbatim: Money(cents: category.cents).dollars)
-                        .font(.title2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Money(cents: category.cents).leftToSpendStyle)
-                    if let previous = category.previousText {
-                        Text(previous)
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(isLargeText ? 0.5 : 1)
-                .fixedSize(horizontal: !isLargeText, vertical: false)
+                AmountChip(balance: category.balance, isLarge: true)
             }
             if let share = category.remainingShare {
-                RemainingBar(share: share)
+                RemainingBar(share: share, color: category.balance.state.background)
             }
         }
         .padding(.vertical, 6)
@@ -146,6 +106,7 @@ private struct CategoryChangeRow: View {
 /// How much of the amount before is still there.
 private struct RemainingBar: View {
     let share: Double
+    let color: Color
 
     var body: some View {
         Capsule()
@@ -153,7 +114,7 @@ private struct RemainingBar: View {
             .overlay {
                 GeometryReader { proxy in
                     Capsule()
-                        .fill(AppTheme.suggestion)
+                        .fill(color)
                         .frame(width: proxy.size.width * share)
                 }
             }
@@ -166,9 +127,9 @@ private struct RemainingBar: View {
 #if DEBUG
 private extension SendResult {
     static let preview = SendResult(count: 3, categories: [
-        CategoryChange(id: "a", name: "Groceries", cents: 26_580, previousCents: 35_000),
-        CategoryChange(id: "b", name: "Eating out", cents: 2_150, previousCents: 6_250),
-        CategoryChange(id: "c", name: "Fuel", cents: -1_200, previousCents: 4_500)
+        CategoryChange(id: "a", name: "Groceries", balance: YNABCategoryBalance(cents: 26_580, isUnderfunded: false), previousCents: 35_000),
+        CategoryChange(id: "b", name: "Eating out", balance: YNABCategoryBalance(cents: 2_150, isUnderfunded: true), previousCents: 6_250),
+        CategoryChange(id: "c", name: "Fuel", balance: YNABCategoryBalance(cents: -1_200, isUnderfunded: false), previousCents: 4_500)
     ])
 }
 

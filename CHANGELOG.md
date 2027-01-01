@@ -6,8 +6,11 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
-- The category card shows what each category has left to spend. After sending, the
-  review card stays up with the new amounts and what they were before. [035]
+- The category card shows what each category has left to spend, in YNAB's colours:
+  green, yellow when the target needs more, grey at zero and red when overspent.
+  After sending, the review card stays up with the new amounts and a bar for how
+  much is left of what was there. [035, 036]
+- The category card, the review and Set up close with an X. [036b]
 - Interest that Up pays into your Savers can be entered in YNAB: one "Saver
   interest" row, each amount in the Saver's own account and category. Interest
   you've already entered isn't offered again. The app asks once before it reads

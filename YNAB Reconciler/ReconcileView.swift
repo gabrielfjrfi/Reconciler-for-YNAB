@@ -89,6 +89,14 @@ struct ReconcileView: View {
                         }
                         .listRowBackground(AppTheme.featureCard.opacity(0.98))
                     }
+                    if model.asksAboutSaverInterest {
+                        Section {
+                            SaverInterestCard { turnOn in
+                                Task { await model.answerSaverInterestQuestion(turnOn: turnOn) }
+                            }
+                        }
+                        .listRowBackground(AppTheme.featureCard.opacity(0.98))
+                    }
                     if let warning = model.balanceWarning {
                         Section {
                             Text(warning)
@@ -270,7 +278,6 @@ private struct SharedAccountCard: View {
     let question: SharedAccountQuestion
     /// True applies the change, false keeps the setting as it is.
     let answer: (Bool) -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var title: String {
         switch question {
@@ -296,22 +303,61 @@ private struct SharedAccountCard: View {
     }
 
     var body: some View {
+        QuestionCard(
+            title: title,
+            systemImage: "person.2.fill",
+            text: text,
+            applyTitle: buttonTitles.apply,
+            keepTitle: buttonTitles.keep,
+            answer: answer
+        )
+    }
+}
+
+/// Asks once whether to read the Savers' YNAB accounts, which the app didn't read before.
+private struct SaverInterestCard: View {
+    let answer: (Bool) -> Void
+
+    var body: some View {
+        QuestionCard(
+            title: "Enter Saver interest?",
+            systemImage: "percent",
+            text: "Up pays interest into your Savers. To enter it without duplicates, the app needs to read the entries of the YNAB accounts linked to them. It didn't read those before.",
+            applyTitle: "Turn on",
+            keepTitle: "Not now",
+            answer: answer
+        )
+    }
+}
+
+/// A question about a setting, with its two answers.
+private struct QuestionCard: View {
+    let title: String
+    let systemImage: String
+    let text: String
+    let applyTitle: String
+    let keepTitle: String
+    /// True applies the change, false keeps the setting as it is.
+    let answer: (Bool) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
         let buttonLayout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
             : AnyLayout(HStackLayout(spacing: 12))
         VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: "person.2.fill")
+            Label(title, systemImage: systemImage)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Text(text)
                 .font(.subheadline)
                 .fixedSize(horizontal: false, vertical: true)
             buttonLayout {
-                Button(buttonTitles.apply) { answer(true) }
+                Button(applyTitle) { answer(true) }
                     .buttonStyle(.borderedProminent)
                     .tint(AppTheme.standout)
                     .foregroundStyle(.white)
-                Button(buttonTitles.keep) { answer(false) }
+                Button(keepTitle) { answer(false) }
                     .buttonStyle(.bordered)
                     .foregroundStyle(.white)
             }
@@ -922,11 +968,15 @@ private struct ActionGroupSection<Destination: View>: View {
     var body: some View {
         Section {
             ForEach(group.rows) { row in
-                ActionRowContainer(
-                    row: row,
-                    model: model,
-                    destination: { destination(row) }
-                )
+                if row.payments.isEmpty {
+                    ActionRowContainer(
+                        row: row,
+                        model: model,
+                        destination: { destination(row) }
+                    )
+                } else {
+                    InterestRowContainer(row: row, model: model)
+                }
             }
         } header: {
             ActionGroupHeader(
@@ -1047,7 +1097,7 @@ private struct ActionRowContainer<Destination: View>: View {
         }
     }
 
-    private func line(suggestion: YNABCategory?) -> ActionRowLabel.Line {
+    private func line(suggestion: YNABCategory?) -> EntryLine {
         switch target {
         case .purchase, .saverLink:
             return .needed(row.detail)
@@ -1057,6 +1107,51 @@ private struct ActionRowContainer<Destination: View>: View {
         case .details:
             if row.kind == .query { return .settled(row.ynabEntry?.category ?? "No category") }
             return .settled(model.draft(for: row).categoryName ?? row.detail)
+        }
+    }
+}
+
+/// All the Saver interest still to enter: one button for all of it, and a tap shows each payment.
+private struct InterestRowContainer: View {
+    let row: ActionRow
+    let model: ReconcileViewModel
+    @State private var isShowingPayments = false
+
+    var body: some View {
+        let line = model.interestLine(for: row.payments)
+        HStack(alignment: .center, spacing: 12) {
+            SelectionCircleButton(
+                isSelected: model.isInterestSelected,
+                isSuggestion: line.isSuggestion,
+                isDisabled: !model.canSelectInterest || model.pushedLogNeedsReset,
+                label: selectionLabel(line)
+            ) {
+                model.toggleSelection(for: row)
+            }
+            Button {
+                isShowingPayments = true
+            } label: {
+                ActionRowLabel(row: row, line: line)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows each Saver's interest and its category")
+        }
+        .navigationDestination(isPresented: $isShowingPayments) {
+            SaverInterestView(model: model)
+        }
+    }
+
+    private func selectionLabel(_ line: EntryLine) -> String {
+        if model.pushedLogNeedsReset { return "Cannot select; pushed log must be reset" }
+        return switch line {
+        case .needed: "Cannot select \(row.title); choose a category first"
+        case let .suggested(text): "Confirm \(text) for \(row.title)"
+        case .settled:
+            model.isInterestSelected
+                ? "Remove \(row.title) from send selection"
+                : "Include \(row.title) in send selection"
         }
     }
 }
@@ -1090,19 +1185,14 @@ private struct SendSelectionButton: View {
         let blocked = !model.isReadyToSend(row) && suggestion == nil
         let logUnavailable = model.pushedLogNeedsReset
         let selected = model.selectedRowIDs.contains(row.id)
-        Button {
+        SelectionCircleButton(
+            isSelected: selected,
+            isSuggestion: suggestion != nil,
+            isDisabled: blocked || logUnavailable,
+            label: label(blocked: blocked, logUnavailable: logUnavailable, selected: selected)
+        ) {
             model.toggleSelection(for: row)
-        } label: {
-            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                .imageScale(.large)
-                .foregroundStyle(suggestion == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(AppTheme.standout))
-                .frame(minWidth: 32, minHeight: 44)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(blocked || logUnavailable)
-        .accessibilityLabel(label(blocked: blocked, logUnavailable: logUnavailable, selected: selected))
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func label(blocked: Bool, logUnavailable: Bool, selected: Bool) -> String {
@@ -1110,6 +1200,29 @@ private struct SendSelectionButton: View {
         if let suggestion { return "Confirm \(suggestion.name) for \(row.title)" }
         if blocked { return "Cannot select \(row.title); choose a category first" }
         return selected ? "Remove \(row.title) from send selection" : "Include \(row.title) in send selection"
+    }
+}
+
+/// The round button that ticks a row, orange while it would confirm a suggestion.
+private struct SelectionCircleButton: View {
+    let isSelected: Bool
+    let isSuggestion: Bool
+    let isDisabled: Bool
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .imageScale(.large)
+                .foregroundStyle(isSuggestion ? AnyShapeStyle(AppTheme.standout) : AnyShapeStyle(.primary))
+                .frame(minWidth: 32, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -1145,19 +1258,26 @@ struct SuggestedCategoryLabel: View {
     }
 }
 
-/// An entry: its name and category on the left, its amount and date on the right.
-private struct ActionRowLabel: View {
-    enum Line {
-        /// A category, or what the row is.
-        case settled(String)
-        /// The payee's usual category, until the person confirms it.
-        case suggested(String)
-        /// What the entry still needs from the person.
-        case needed(String)
-    }
+/// The line under an entry's name.
+enum EntryLine: Equatable {
+    /// A category, or what the row is.
+    case settled(String)
+    /// The category the app suggests, until the person confirms it.
+    case suggested(String)
+    /// What the entry still needs from the person.
+    case needed(String)
 
+    var isSuggestion: Bool {
+        if case .suggested = self { true } else { false }
+    }
+}
+
+/// An entry: its name and category on the left, its amount and date on the right.
+struct ActionRowLabel: View {
     let row: ActionRow
-    let line: Line
+    let line: EntryLine
+    /// Shown instead of the row's own title.
+    var title: String?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Entries to make are signed. For the other groups the amount is a correction, where a
@@ -1176,7 +1296,7 @@ private struct ActionRowLabel: View {
 
         layout {
             VStack(alignment: .leading, spacing: 4) {
-                Text(row.title)
+                Text(title ?? row.title)
                     // Two lines, so "Transfer to Holiday" keeps the name that matters.
                     .lineLimit(isLargeText ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1186,6 +1306,11 @@ private struct ActionRowLabel: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let cover = row.cover {
                     CoveredFromLabel(saverName: cover.saverName)
+                }
+                if let savers = row.saverCountText {
+                    Text(savers)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
                 if let amend = row.amend {
                     Text(amend.shortInstruction)
@@ -1213,7 +1338,7 @@ private struct ActionRowLabel: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            [row.title, spokenLine, row.cover.map { "Covered from \($0.saverName)" }, row.amend?.shortInstruction, row.date.entryText()]
+            [title ?? row.title, spokenLine, row.cover.map { "Covered from \($0.saverName)" }, row.saverCountText, row.amend?.shortInstruction, row.date.entryText()]
                 .compactMap { $0 }
                 .joined(separator: ", ")
         )
@@ -1267,6 +1392,14 @@ private struct ActionRowLabel: View {
 
 #Preview("Reconcile · Covered purchase") {
     ReconcileView(model: .sharedAccountLaunch(linked: true, coveredPurchase: true))
+}
+
+#Preview("Reconcile · Saver interest") {
+    ReconcileView(model: .sharedAccountLaunch(linked: true, saverInterest: .rows))
+}
+
+#Preview("Reconcile · Saver interest question") {
+    ReconcileView(model: .sharedAccountLaunch(linked: true, saverInterest: .question))
 }
 
 #Preview("Reconcile · Savers · AX5") {

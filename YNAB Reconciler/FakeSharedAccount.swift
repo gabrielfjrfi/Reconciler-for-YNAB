@@ -3,6 +3,16 @@ import Networking
 import TransactionKit
 
 #if DEBUG
+/// The made-up interest behind `-FixtureSaverInterest`.
+enum FixtureInterest {
+    /// To enter for Holiday and Rainy day; Home's was entered by hand.
+    case rows
+    /// `-FixtureInterestProblems`: no category fits Holiday, and Rainy day's was entered as $14.05.
+    case problems
+    /// `-FixtureInterestQuestion`: the setting is unanswered, and turning it on gives `rows`.
+    case question
+}
+
 extension ReconcileViewModel {
     /// The model behind the `-FixtureSharedAccount` launch argument: a made-up joint Up account
     /// with Savers, on screen from launch. It never touches the network, the Keychain or the real
@@ -16,14 +26,17 @@ extension ReconcileViewModel {
     /// of the same day, the second of which has the Up id that sorts first; Car and Face ID are as
     /// for `coveredPurchase`. With `sendUnclear` (`-FixtureSendUnclear`), YNAB saves the first send
     /// but answers 500. With `clearFails` (`-FixtureClearFails`), clearing the Saver side of a
-    /// transfer always answers 500.
+    /// transfer always answers 500. With `saverInterest`, the only rows are Greengrocer and the
+    /// interest described there; Car and Face ID are as for `coveredPurchase`. Without it, the
+    /// person has said no to Saver interest.
     static func sharedAccountLaunch(
         linked: Bool = false,
         alreadyInYNAB: Bool = false,
         coveredPurchase: Bool = false,
         twinPurchases: Bool = false,
         sendUnclear: Bool = false,
-        clearFails: Bool = false
+        clearFails: Bool = false,
+        saverInterest: FixtureInterest? = nil
     ) -> ReconcileViewModel {
         let suiteName = "FixtureSharedAccount"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -35,7 +48,12 @@ extension ReconcileViewModel {
         let box = FixtureModelBox()
         let skipFaceID: @MainActor () async throws -> Bool = { true }
         let ynab = FakeSharedAccountYNAB(
-            accounts: fakeYNABAccounts(coveredPurchase: coveredPurchase, twinPurchases: twinPurchases),
+            accounts: fakeYNABAccounts(
+                coveredPurchase: coveredPurchase,
+                twinPurchases: twinPurchases,
+                saverInterest: saverInterest
+            ),
+            interest: saverInterest,
             alreadyInYNAB: alreadyInYNAB,
             firstSendIsUnclear: sendUnclear,
             clearFails: clearFails
@@ -47,11 +65,12 @@ extension ReconcileViewModel {
             transport: ynab,
             authenticator: FakeSetupAuthenticator(),
             tokenRelay: OfflineTokenRelay(),
-            confirmOwner: alreadyInYNAB || coveredPurchase || twinPurchases ? skipFaceID : nil,
+            confirmOwner: alreadyInYNAB || coveredPurchase || twinPurchases || saverInterest != nil ? skipFaceID : nil,
             fixtureRefresh: { [box] in
                 box.model?.installSharedAccount(
                     coveredPurchase: coveredPurchase,
                     twinPurchases: twinPurchases,
+                    saverInterest: saverInterest,
                     ynab: ynab
                 )
             }
@@ -59,7 +78,21 @@ extension ReconcileViewModel {
         box.model = model
         model.settings.sharedAccount = linked
         model.settings.startDate = Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 1))!
-        model.installSharedAccount(coveredPurchase: coveredPurchase, twinPurchases: twinPurchases)
+        switch saverInterest {
+        case .rows, .problems: model.settings.saverInterest = true
+        case .question: model.settings.saverInterest = nil
+        case nil: model.settings.saverInterest = false
+        }
+        if saverInterest == nil {
+            model.installSharedAccount(coveredPurchase: coveredPurchase, twinPurchases: twinPurchases)
+        } else {
+            model.installSharedAccount(
+                coveredPurchase: coveredPurchase,
+                twinPurchases: twinPurchases,
+                saverInterest: saverInterest,
+                ynab: ynab
+            )
+        }
         // As setup would, so that saving the settings doesn't look like a change of plan.
         let stored = AccountSettingsStore(defaults: defaults)
         stored.ynabPlanID = model.settings.ynabPlanID
@@ -72,7 +105,7 @@ extension ReconcileViewModel {
                 "fake-saver-home": .ynabAccount(id: "fake-ynab-home"),
                 "fake-saver-gifts": .notInYNAB
             ]
-            if coveredPurchase || twinPurchases { links["fake-saver-car"] = .notInYNAB }
+            if coveredPurchase || twinPurchases || saverInterest != nil { links["fake-saver-car"] = .notInYNAB }
             model.setSaverLinks(links)
         } else {
             // An earlier linked launch in this process may have stored its links.
@@ -81,9 +114,23 @@ extension ReconcileViewModel {
         return model
     }
 
-    private static func fakeYNABAccounts(coveredPurchase: Bool, twinPurchases: Bool) -> [YNABAccountSummary] {
+    private static func fakeYNABAccounts(
+        coveredPurchase: Bool,
+        twinPurchases: Bool,
+        saverInterest: FixtureInterest?
+    ) -> [YNABAccountSummary] {
         func savings(_ id: String, _ name: String, _ cents: Int) -> YNABAccountSummary {
             YNABAccountSummary(id: id, name: name, type: "savings", balanceCents: cents, onBudget: true, transferPayeeID: "payee-\(id)")
+        }
+        if saverInterest != nil {
+            // Before the entries the fake starts with. With them, each Saver differs by the
+            // interest it doesn't have yet, and the everyday account by Greengrocer.
+            return [
+                savings("fixture-account", "2Up", 302_475),
+                savings("fake-ynab-holiday", "Holiday", 229_380),
+                savings("fake-ynab-rainy", "Rainy Day Fund", 483_415),
+                savings("fake-ynab-home", "Home deposit", 1_822_855)
+            ]
         }
         if twinPurchases {
             // $10.00 more than Up: the two purchases. Every Saver matches.
@@ -104,22 +151,53 @@ extension ReconcileViewModel {
 
     /// Installs the made-up rows, accounts and balances as if a refresh had fetched them. With
     /// `ynab`, YNAB's side is what that fake holds now, including what was sent to it.
-    fileprivate func installSharedAccount(coveredPurchase: Bool, twinPurchases: Bool, ynab: FakeSharedAccountYNAB) {
+    fileprivate func installSharedAccount(
+        coveredPurchase: Bool,
+        twinPurchases: Bool,
+        saverInterest: FixtureInterest?,
+        ynab: FakeSharedAccountYNAB
+    ) {
+        // As in a refresh: nothing is read unless the setting is on.
+        let reading = saverInterest == nil || settings.saverInterest != true ? SaverInterestReading() : SaverInterestReading(
+            payments: Self.fakeInterest,
+            entries: Dictionary(uniqueKeysWithValues: ["fake-ynab-holiday", "fake-ynab-rainy", "fake-ynab-home"].map {
+                ($0, ynab.entries(in: $0))
+            })
+        )
         installSharedAccount(
             coveredPurchase: coveredPurchase,
             twinPurchases: twinPurchases,
-            entries: ynab.entries,
-            ynabAccounts: ynab.accounts
+            saverInterest: saverInterest,
+            entries: ynab.entries(in: "fixture-account"),
+            ynabAccounts: ynab.accounts,
+            interest: reading
         )
+    }
+
+    /// Interest paid on 1 January 2027, by Saver.
+    private static var fakeInterest: [String: [UpTransaction]] {
+        func payment(_ id: String, _ cents: Int) -> [UpTransaction] {
+            let json = #"{"id":"\#(id)","attributes":{"status":"SETTLED","description":"Interest","rawText":null,"transactionType":"Interest","createdAt":"2027-01-01T03:00:00+11:00","amount":{"valueInBaseUnits":\#(cents)}}}"#
+            return [try! JSONDecoder().decode(UpTransaction.self, from: Data(json.utf8))]
+        }
+        return [
+            "fake-saver-holiday": payment("fake-interest-holiday", 620),
+            "fake-saver-rainy": payment("fake-interest-rainy", 1_435),
+            "fake-saver-home": payment("fake-interest-home", 2_145)
+        ]
     }
 
     func installSharedAccount(
         coveredPurchase: Bool = false,
         twinPurchases: Bool = false,
+        saverInterest: FixtureInterest? = nil,
         entries: [YNABTransaction] = [],
-        ynabAccounts: [YNABAccountSummary]? = nil
+        ynabAccounts: [YNABAccountSummary]? = nil,
+        interest: SaverInterestReading = SaverInterestReading()
     ) {
-        let rows: [(id: String, description: String, cents: Int, time: String, other: String?)] = coveredPurchase ? [
+        let rows: [(id: String, description: String, cents: Int, time: String, other: String?)] = saverInterest != nil ? [
+            ("fake-greengrocer", "Greengrocer", -8_420, "2027-01-04T12:00:00", nil)
+        ] : coveredPurchase ? [
             ("fake-cover", "Cover from Holiday", 6_240, "2027-01-04T12:02:00", "fake-saver-holiday"),
             ("fake-car-rental", "Car Rental", -6_240, "2027-01-04T12:00:00", nil)
         ] : twinPurchases ? [
@@ -140,7 +218,11 @@ extension ReconcileViewModel {
         func saver(_ id: String, _ name: String, _ cents: Int) -> UpAccountSummary {
             UpAccountSummary(id: id, displayName: name, accountType: "SAVER", balanceCents: cents, ownershipType: "JOINT")
         }
-        let ynabAccounts = ynabAccounts ?? Self.fakeYNABAccounts(coveredPurchase: coveredPurchase, twinPurchases: twinPurchases)
+        let ynabAccounts = ynabAccounts ?? Self.fakeYNABAccounts(
+            coveredPurchase: coveredPurchase,
+            twinPurchases: twinPurchases,
+            saverInterest: saverInterest
+        )
         settings.upAccountID = "fake-2up-spending"
         accountBalances = AccountBalances(
             upCents: 294_055,
@@ -148,6 +230,7 @@ extension ReconcileViewModel {
         )
         // Greengrocer, Car Rental and Corner Cafe have been used before; Alex hasn't, so that row still asks for a category.
         let historyJSON = #"{"data":{"transactions":[{"id":"fake-old-1","date":"2026-12-20","amount":-61500,"payee_name":"Greengrocer","category_id":"fake-groceries","category_name":"Groceries","cleared":"cleared","deleted":false},{"id":"fake-old-2","date":"2026-12-18","amount":-24000,"payee_name":"Corner Bistro","category_id":"fake-eating-out","category_name":"Eating out","cleared":"cleared","deleted":false},{"id":"fake-old-3","date":"2026-12-12","amount":-58000,"payee_name":"Car Rental","category_id":"fake-transport","category_name":"Transport","cleared":"cleared","deleted":false},{"id":"fake-old-4","date":"2026-12-10","amount":-7000,"payee_name":"Corner Cafe","category_id":"fake-eating-out","category_name":"Eating out","cleared":"cleared","deleted":false}]}}"#
+        let hasHolidayTrip = coveredPurchase || saverInterest == .rows || saverInterest == .question
         installFixture(
             up: try! JSONDecoder().decode(UpResponse.self, from: Data(upJSON.utf8)).data,
             ynab: entries,
@@ -156,7 +239,8 @@ extension ReconcileViewModel {
                     YNABCategory(id: "fake-groceries", name: "Groceries"),
                     YNABCategory(id: "fake-eating-out", name: "Eating out"),
                     YNABCategory(id: "fake-transport", name: "Transport")
-                ] + (coveredPurchase ? [YNABCategory(id: "fake-holiday-trip", name: "Holiday trip")] : [])),
+                ] + (hasHolidayTrip ? [YNABCategory(id: "fake-holiday-trip", name: "Holiday trip")] : [])
+                    + (saverInterest != nil ? [YNABCategory(id: "fake-emergency", name: "Emergency fund")] : [])),
                 YNABCategoryGroup(id: "fake-home", name: "Home", categories: [
                     YNABCategory(id: "fake-rent", name: "Rent"),
                     YNABCategory(id: "fake-power", name: "Power")
@@ -181,7 +265,8 @@ extension ReconcileViewModel {
             ],
             ynabAccounts: ynabAccounts,
             history: try! JSONDecoder().decode(YNABResponse.self, from: Data(historyJSON.utf8))
-                .normalizedTransactions().values
+                .normalizedTransactions().values,
+            interest: interest
         )
     }
 }
@@ -189,8 +274,8 @@ extension ReconcileViewModel {
 @MainActor
 private var didResetSharedAccount = false
 
-/// Plays YNAB from the check before sending on. It keeps what is sent to it, so later reads
-/// return the entries and the balances they lead to.
+/// Plays YNAB from the check before sending on. It keeps what is sent to it, by account, so later
+/// reads return each account's entries and the balances they lead to.
 nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked Sendable {
     private struct AccountJSON: Encodable {
         let id: String
@@ -213,7 +298,7 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
         let transfer_transaction_id: String?
         let cleared: String
         let deleted = false
-        let account_id = "fixture-account"
+        var account_id = "fixture-account"
     }
 
     private struct CreatedJSON: Encodable {
@@ -238,7 +323,13 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
     private var nextSendIsUnclear: Bool
     private let clearFails: Bool
 
-    init(accounts: [YNABAccountSummary], alreadyInYNAB: Bool, firstSendIsUnclear: Bool, clearFails: Bool) {
+    init(
+        accounts: [YNABAccountSummary],
+        interest: FixtureInterest?,
+        alreadyInYNAB: Bool,
+        firstSendIsUnclear: Bool,
+        clearFails: Bool
+    ) {
         openingAccounts = accounts
         nextSendIsUnclear = firstSendIsUnclear
         self.clearFails = clearFails
@@ -252,6 +343,20 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
             transfer_transaction_id: nil,
             cleared: "cleared"
         )] : []
+        guard let interest else { return }
+        func byHand(_ id: String, _ date: String, _ amount: Int, _ payee: String, _ category: String, in account: String) -> EntryJSON {
+            EntryJSON(
+                id: id, date: date, amount: amount, payee_name: payee, category_id: category,
+                transfer_account_id: nil, transfer_transaction_id: nil, cleared: "cleared", account_id: account
+            )
+        }
+        saved += [
+            byHand("fake-old-interest", "2026-12-01", 13_900, "Interest", "fake-emergency", in: "fake-ynab-rainy"),
+            byHand("fake-home-interest", "2027-01-01", 21_450, "Up bonus", "fake-rent", in: "fake-ynab-home")
+        ]
+        if interest == .problems {
+            saved.append(byHand("fake-rainy-typo", "2027-01-01", 14_050, "Interest", "fake-emergency", in: "fake-ynab-rainy"))
+        }
     }
 
     /// The balances with everything saved so far. A transfer moves its other account too.
@@ -259,7 +364,7 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
         let saved = lock.withLock { saved }
         return openingAccounts.map { account in
             let moved = saved.reduce(0) { total, entry in
-                if account.id == "fixture-account" { return total + entry.amount }
+                if account.id == entry.account_id { return total + entry.amount }
                 return entry.transfer_account_id == account.id ? total - entry.amount : total
             }
             return YNABAccountSummary(
@@ -273,14 +378,15 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
         }
     }
 
-    var entries: [YNABTransaction] {
-        guard let data = try? entriesBody(),
+    func entries(in accountID: String) -> [YNABTransaction] {
+        guard let data = try? entriesBody(accountID: accountID),
               let response = try? JSONDecoder().decode(YNABResponse.self, from: data) else { return [] }
         return response.normalizedTransactions().values
     }
 
-    private func entriesBody() throws -> Data {
-        try JSONEncoder().encode(["data": ["transactions": lock.withLock { saved }]])
+    private func entriesBody(accountID: String, since: String = "") throws -> Data {
+        let entries = lock.withLock { saved }.filter { $0.account_id == accountID && $0.date >= since }
+        return try JSONEncoder().encode(["data": ["transactions": entries]])
     }
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -297,8 +403,12 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
             let sent = try JSONDecoder().decode(ClearJSON.self, from: request.httpBody ?? Data())
             status = clearFails ? 500 : markSaverSides(sent.transactions) ? 200 : 400
             body = Data("{}".utf8)
-        } else if request.url?.path().hasSuffix("/transactions") == true {
-            body = try entriesBody()
+        } else if let url = request.url, url.lastPathComponent == "transactions" {
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            body = try entriesBody(
+                accountID: url.deletingLastPathComponent().lastPathComponent,
+                since: query.first { $0.name == "since_date" }?.value ?? ""
+            )
         } else {
             body = try JSONEncoder().encode(["data": ["accounts": accounts.map {
                 AccountJSON(
@@ -347,7 +457,8 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
                     category_id: transaction.categoryID,
                     transfer_account_id: other?.id,
                     transfer_transaction_id: saverSideID,
-                    cleared: transaction.cleared
+                    cleared: transaction.cleared,
+                    account_id: transaction.accountID
                 )
                 saved.append(entry)
                 created.append(entry)

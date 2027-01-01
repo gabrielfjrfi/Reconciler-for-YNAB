@@ -91,7 +91,7 @@ private struct CategoryChangeRow: View {
             layout {
                 Text(category.name)
                 if !isLargeText { Spacer(minLength: 0) }
-                AmountChip(balance: category.balance, isLarge: true)
+                AmountChip(balance: category.balance)
             }
             if let share = category.remainingShare {
                 RemainingBar(share: share, color: category.balance.state.background)

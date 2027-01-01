@@ -50,23 +50,21 @@ extension YNABCategoryBalance {
 /// What a category has left, on the colour YNAB gives it. VoiceOver text is the row's.
 struct AmountChip: View {
     let balance: YNABCategoryBalance
-    /// The size on the card after a send.
-    var isLarge = false
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let isLargeText = dynamicTypeSize.isAccessibilitySize
         label
-            .font(isLarge ? .title2.weight(.semibold) : .callout.weight(.medium))
+            .font(.callout.weight(.medium))
             .monospacedDigit()
             .foregroundStyle(balance.state.text)
             .lineLimit(1)
             // Only the longest amounts at the largest sizes need it.
             .minimumScaleFactor(isLargeText ? 0.5 : 1)
             .fixedSize(horizontal: !isLargeText, vertical: false)
-            .padding(.horizontal, isLarge ? 12 : 9)
-            .padding(.vertical, isLarge ? 3 : 2)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 2)
             .background(balance.state.background, in: Capsule())
     }
 
@@ -83,10 +81,7 @@ struct AmountChip: View {
     VStack(alignment: .trailing, spacing: 12) {
         ForEach([35_000, 0, -1_840], id: \.self) { cents in
             ForEach([false, true], id: \.self) { isUnderfunded in
-                HStack {
-                    AmountChip(balance: YNABCategoryBalance(cents: cents, isUnderfunded: isUnderfunded))
-                    AmountChip(balance: YNABCategoryBalance(cents: cents, isUnderfunded: isUnderfunded), isLarge: true)
-                }
+                AmountChip(balance: YNABCategoryBalance(cents: cents, isUnderfunded: isUnderfunded))
             }
         }
     }

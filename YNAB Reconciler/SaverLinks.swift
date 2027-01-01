@@ -86,6 +86,13 @@ nonisolated struct SaverDirectory: Equatable, Sendable {
         }
     }
 
+    /// The Savers next to the selected account with a link that can be used now. `transferLinks`
+    /// can also hold links of Savers that Up doesn't list any more, or of the other ownership.
+    var linkedSavers: [(saver: UpAccountSummary, ynabAccountID: String)] {
+        let links = transferLinks
+        return savers.compactMap { saver in links[saver.id].map { (saver, $0) } }
+    }
+
     /// YNAB account ID to the payee that makes a transaction a transfer to it.
     var transferPayeeIDs: [String: String] {
         Dictionary(

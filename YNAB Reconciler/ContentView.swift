@@ -34,7 +34,10 @@ struct ContentView: View {
                 coveredPurchase: arguments.contains("-FixtureCoveredPurchase"),
                 twinPurchases: arguments.contains("-FixtureTwinPurchases"),
                 sendUnclear: arguments.contains("-FixtureSendUnclear"),
-                clearFails: arguments.contains("-FixtureClearFails")
+                clearFails: arguments.contains("-FixtureClearFails"),
+                saverInterest: arguments.contains("-FixtureInterestQuestion") ? .question
+                    : !arguments.contains("-FixtureSaverInterest") ? nil
+                    : arguments.contains("-FixtureInterestProblems") ? .problems : .rows
             ))
             return
         }

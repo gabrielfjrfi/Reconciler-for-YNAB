@@ -1499,29 +1499,29 @@ struct UnresolvedSendTests {
 
     @Test func anEqualPayeeGoesFirst() throws {
         var send = send(try entry("cafe", payee: "Cafe"), try entry("bakery", payee: "Bakery"))
-        #expect(send.takeArrivals(in: [try found("y1", payee: "Bakery")]).upIDs == ["bakery"])
+        #expect(send.takeArrivals(in: ["account": [try found("y1", payee: "Bakery")]]).upIDs == ["bakery"])
         // The same entry isn't counted again; a renamed payee still counts.
-        #expect(send.takeArrivals(in: [try found("y1", payee: "Bakery")]).upIDs.isEmpty)
-        #expect(send.takeArrivals(in: [try found("y2", payee: "Renamed")]).upIDs == ["cafe"])
+        #expect(send.takeArrivals(in: ["account": [try found("y1", payee: "Bakery")]]).upIDs.isEmpty)
+        #expect(send.takeArrivals(in: ["account": [try found("y2", payee: "Renamed")]]).upIDs == ["cafe"])
         #expect(send.entries.isEmpty)
     }
 
     @Test func anythingElseIsNotIt() throws {
         var send = send(try entry("cafe", payee: "Cafe", known: ["before"]))
-        #expect(send.takeArrivals(in: [
+        #expect(send.takeArrivals(in: ["account": [
             try found("before"),
             try found("day", date: "2027-01-05"),
             try found("amount", amount: -5_010),
             try found("category", #""category_id":"rent""#),
             try found("none", #""category_id":null"#)
-        ]).upIDs.isEmpty)
+        ]]).upIDs.isEmpty)
         #expect(send.entries.count == 1)
     }
 
     @Test func aRepeatedAttemptKeepsWhatWasThereBeforeTheFirst() throws {
         var send = send(try entry("cafe", payee: "Cafe"), try entry("cafe", payee: "Cafe", known: ["y1"]))
         #expect(send.entries.count == 1)
-        #expect(send.takeArrivals(in: [try found("y1")]).upIDs == ["cafe"])
+        #expect(send.takeArrivals(in: ["account": [try found("y1")]]).upIDs == ["cafe"])
     }
 
     @Test func aTransferNeedsTheSameAccount() throws {
@@ -1538,10 +1538,10 @@ struct UnresolvedSendTests {
             knownYNABIDs: []
         )
         var send = send(transfer)
-        #expect(send.takeArrivals(in: [
+        #expect(send.takeArrivals(in: ["account": [
             try found("other", #""transfer_account_id":"rainy""#),
             try found("spending", #""transfer_account_id":null"#)
-        ]).upIDs.isEmpty)
-        #expect(send.takeArrivals(in: [try found("y1", #""transfer_account_id":"holiday""#)]).upIDs == ["move"])
+        ]]).upIDs.isEmpty)
+        #expect(send.takeArrivals(in: ["account": [try found("y1", #""transfer_account_id":"holiday""#)]]).upIDs == ["move"])
     }
 }

@@ -115,6 +115,10 @@ struct AdvancedSettingsView: View {
                 get: { model.settings.clearSaverSide ?? false },
                 set: { model.settings.clearSaverSide = $0 }
             ))
+            Toggle("Enter Saver interest", isOn: Binding(
+                get: { model.settings.saverInterest ?? false },
+                set: { model.settings.saverInterest = $0 }
+            ))
             Toggle("Dry run", isOn: $model.settings.dryRun)
                 .accessibilityHint("Builds and reports the exact payload without sending it")
                 .disabled(model.isSampleMode)

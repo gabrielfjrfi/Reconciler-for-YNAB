@@ -23,6 +23,8 @@ struct ReconcileSettings: Equatable {
     var dryRun: Bool
     /// Whether a transfer sent as cleared gets its Saver side cleared too. Nil: not asked yet.
     var clearSaverSide: Bool?
+    /// Whether the app reads and offers the interest paid into Savers. Nil: not asked yet.
+    var saverInterest: Bool?
 
     static func defaults(calendar: Calendar = .current) -> ReconcileSettings {
         let now = Date()
@@ -44,7 +46,8 @@ struct ReconcileSettings: Equatable {
             shortlistSize: 5,
             heldStatus: "cleared",
             dryRun: false,
-            clearSaverSide: nil
+            clearSaverSide: nil,
+            saverInterest: nil
         )
     }
 
@@ -202,6 +205,10 @@ struct ActionRow: Identifiable, Equatable {
     var amend: AmendDetail?
     /// The transfer that paid for this purchase, for a purchase covered from a Saver.
     var cover: CoverInfo?
+    /// Set for a payment of Saver interest, to enter or to correct. It isn't an engine row.
+    var interest: InterestSource?
+    /// On the main screen's one row for interest, the payments it stands for.
+    var payments: [ActionRow] = []
 
     /// The row and, for a covered purchase, its cover: they are ticked and unticked together.
     var entryIDs: Set<String> {
@@ -242,7 +249,9 @@ struct ActionRow: Identifiable, Equatable {
         if case .repaidInFull = amend.cause {
             return "In YNAB, delete \(entry) for \(current), or change its amount to \(corrected)."
         }
-        return "In YNAB, change the amount of \(entry) from \(current) to \(corrected)."
+        // Everything else is in the everyday account; interest isn't.
+        let place = interest.map { "In YNAB, in \($0.ynabAccountName)," } ?? "In YNAB,"
+        return "\(place) change the amount of \(entry) from \(current) to \(corrected)."
     }
 }
 
@@ -273,6 +282,8 @@ struct ReviewRow: Identifiable, Equatable {
     var coverID: String?
     /// For a transfer, the YNAB account on the other side.
     var saverAccount: ReviewAccount?
+    /// The YNAB account the entry is made in, when it isn't the everyday one.
+    var madeIn: ReviewAccount?
 }
 
 /// A YNAB account in the review, by its exact name in YNAB.
@@ -320,21 +331,21 @@ struct SendReview: Identifiable, Equatable {
 
     /// What the everyday account will move by. Nil at $0.00.
     var everydayMovement: ReviewMovement? {
-        let cents = entries.reduce(0) { $0 + $1.cents }
+        let cents = entries.reduce(0) { $0 + ($1.madeIn == nil ? $1.cents : 0) }
         guard cents != 0 else { return nil }
         let name = accountName.map { "YNAB \($0)" } ?? "YNAB"
         return ReviewMovement(id: accountID, title: "\(name) will move", cents: cents)
     }
 
     /// What each Saver account will move by, in the order of the entries. YNAB makes the other
-    /// side of a transfer itself, with the opposite sign.
+    /// side of a transfer itself, with the opposite sign. Interest is made there as it is.
     var saverMovements: [ReviewMovement] {
         var accounts: [ReviewAccount] = []
         var cents: [String: Int] = [:]
         for entry in entries {
-            guard let account = entry.saverAccount else { continue }
+            guard let account = entry.madeIn ?? entry.saverAccount else { continue }
             if cents[account.id] == nil { accounts.append(account) }
-            cents[account.id, default: 0] -= entry.cents
+            cents[account.id, default: 0] += entry.madeIn == nil ? -entry.cents : entry.cents
         }
         return accounts.compactMap { account in
             guard let moved = cents[account.id], moved != 0 else { return nil }
@@ -455,17 +466,18 @@ struct UnresolvedSend {
         entries.append(entry)
     }
 
-    /// Takes out the entries YNAB holds now and returns them. One to one: an equal payee goes
-    /// first, then the YNAB id.
-    mutating func takeArrivals(in ynab: [YNABTransaction]) -> Arrivals {
+    /// Takes out the entries YNAB holds now and returns them. `ynab` has the entries of each account
+    /// read: an entry has arrived only in the account it was sent to, and an account that wasn't
+    /// read says nothing. One to one: an equal payee goes first, then the YNAB id.
+    mutating func takeArrivals(in ynab: [String: [YNABTransaction]]) -> Arrivals {
         var possible: [(otherPayee: Int, ynabID: String, index: Int)] = []
         for (index, entry) in entries.enumerated() {
-            for found in ynab where entry.fits(found) {
+            for found in ynab[entry.transaction.accountID] ?? [] where entry.fits(found) {
                 let samePayee = found.payeeName == entry.transaction.payeeName
                 possible.append((samePayee ? 0 : 1, found.id, index))
             }
         }
-        let saverSides = Dictionary(ynab.map { ($0.id, $0.transferTransactionID) }, uniquingKeysWith: { first, _ in first })
+        let saverSides = Dictionary(ynab.values.joined().map { ($0.id, $0.transferTransactionID) }, uniquingKeysWith: { first, _ in first })
         var arrivals = Arrivals()
         var usedYNABIDs: Set<String> = []
         for pair in possible.sorted(by: <) {
@@ -588,11 +600,14 @@ final class ReconcileViewModel {
         let ynabAccounts: [YNABAccountSummary]
         let accountBalances: AccountBalances
         let reconciliation: Reconciliation
+        /// Nil when it couldn't be read; empty when there was nothing to read.
+        let interest: SaverInterestReading?
     }
 
     /// What YNAB holds after a send.
     private struct YNABReading {
-        let transactions: [YNABTransaction]
+        /// The entries of the everyday account and of those with interest, by account.
+        let entries: [String: [YNABTransaction]]
         let accounts: [YNABAccountSummary]
     }
 
@@ -630,6 +645,8 @@ final class ReconcileViewModel {
 
     nonisolated static let saverSideNotClearedMessage = "Sent. The Saver side couldn't be marked as cleared, so do that in YNAB."
 
+    nonisolated static let interestNotCheckedMessage = "Couldn't check Saver interest. Pull down to try again."
+
     private enum DefaultsKey {
         static let startDate = "reconcileStartDate"
         static let partners = "splitPartnerHandles"
@@ -645,6 +662,7 @@ final class ReconcileViewModel {
         static let heldStatus = "heldStatus"
         static let dryRun = "dryRun"
         static let clearSaverSide = "clearSaverSide"
+        static let saverInterest = "saverInterest"
         static let lastRefresh = "lastRefresh"
         static let ynabTokenExpiresAt = "ynabTokenExpiresAt"
         static let ynabPlanName = "ynabPlanName"
@@ -709,6 +727,10 @@ final class ReconcileViewModel {
     private var automaticStartDate: Date
     private var upTransactions: [UpTransaction] = []
     private var ynabTransactions: [YNABTransaction] = []
+    /// The interest paid into Savers, with the entries of their YNAB accounts, and what came of
+    /// comparing them. Apart from the two lists above: none of it reaches the engine.
+    private var interestReading = SaverInterestReading()
+    private var interestOutcome = SaverInterestOutcome.none
     /// How each payee is usually categorised. Never reaches the engine.
     private(set) var categoryHabits = CategoryHabits.none
     private var splitDecisions: [String: SplitDecision] = [:]
@@ -863,7 +885,165 @@ final class ReconcileViewModel {
                 isSent: isLocked(row)
             )
         }
-        return SaverBalances.compare(directory: saverDirectory, transfers: transfers)
+        // Interest arrives in the Saver without leaving the everyday account, hence the sign.
+        let interest = interestPayments.filter(isLocked).compactMap { row in
+            row.interest.map {
+                SaverTransferEffect(ynabAccountID: $0.ynabAccountID, cents: -row.balanceEffectCents, isSent: true)
+            }
+        }
+        return SaverBalances.compare(directory: saverDirectory, transfers: transfers + interest)
+    }
+
+    // MARK: Saver interest
+
+    /// Asked once, when there is a linked Saver and no other question on screen.
+    var asksAboutSaverInterest: Bool {
+        settings.saverInterest == nil
+            && !isSampleMode
+            && reconciliation != nil
+            && sharedAccountQuestion == nil
+            && !saverDirectory.linkedSavers.isEmpty
+    }
+
+    /// Keeps the answer for good. Turning it on reads the interest straight away.
+    func answerSaverInterestQuestion(turnOn: Bool) async {
+        settings.saverInterest = turnOn
+        persistSaverInterestAnswer()
+        if turnOn { await refresh() }
+    }
+
+    /// Every payment that YNAB doesn't show, sent or not: the newest first, then by Saver.
+    private var interestPayments: [ActionRow] {
+        interestOutcome.missing.compactMap { id in
+            interestOutcome.payments[id].map { payment in
+                ActionRow(
+                    id: id,
+                    kind: .add,
+                    title: payment.source.title,
+                    detail: "Money in",
+                    date: payment.transaction.date,
+                    balanceEffectCents: payment.transaction.money.cents,
+                    isSendable: true,
+                    interest: payment.source
+                )
+            }
+        }
+        .sorted { ($1.date, $0.title, $0.id) < ($0.date, $1.title, $1.id) }
+    }
+
+    /// The payments still to enter. They are ticked and sent together.
+    var interestToEnter: [ActionRow] {
+        interestPayments.filter { !isLocked($0) }
+    }
+
+    private var interestCorrections: [ActionRow] {
+        interestOutcome.corrections.compactMap { correction in
+            guard let payment = interestOutcome.payments[correction.upID] else { return nil }
+            let entry = interestReading.entries[payment.source.ynabAccountID]?.first { $0.id == correction.ynabID }
+            return ActionRow(
+                id: correction.upID,
+                kind: .amend,
+                title: payment.source.title,
+                detail: AmendCause.typo.shortLabel,
+                date: payment.transaction.date,
+                balanceEffectCents: correction.deltaCents,
+                isSendable: false,
+                ynabEntry: entry.map {
+                    YNABEntry(date: $0.date, payee: $0.payeeName, category: $0.categoryName, cents: correction.ynabCents)
+                },
+                amend: AmendDetail(
+                    cause: .typo,
+                    correctedCents: correction.upCents,
+                    differenceCents: correction.deltaCents
+                ),
+                interest: payment.source
+            )
+        }
+    }
+
+    /// Never true for only some of the payments.
+    var isInterestSelected: Bool {
+        let ids = interestToEnter.map(\.id)
+        return !ids.isEmpty && selectedRowIDs.isSuperset(of: ids)
+    }
+
+    /// Whether every payment has a category, chosen or suggested.
+    var canSelectInterest: Bool {
+        interestToEnter.allSatisfy { selectedCategory(for: $0) != nil || suggestedCategory(for: $0) != nil }
+    }
+
+    /// Confirms every suggestion and ticks all the payments, or unticks them all.
+    private func toggleInterest() {
+        let payments = interestToEnter
+        if isInterestSelected {
+            selectedRowIDs.subtract(payments.map(\.id))
+            return
+        }
+        guard canSelectInterest else { return }
+        for payment in payments {
+            if let suggestion = suggestedCategory(for: payment) { setCategory(suggestion, for: payment) }
+        }
+        selectedRowIDs.formUnion(payments.map(\.id))
+    }
+
+    /// After anything that can add a payment or take a category away.
+    private func untickPartlySelectedInterest() {
+        if !isInterestSelected || interestToEnter.contains(where: { selectedCategory(for: $0) == nil }) {
+            selectedRowIDs.subtract(interestReading.paymentIDs)
+        }
+    }
+
+    /// The category line of the interest row, or of one payment.
+    func interestLine(for payments: [ActionRow]) -> EntryLine {
+        var names: [String] = []
+        var isSuggested = false
+        for payment in payments {
+            let suggestion = suggestedCategory(for: payment)
+            guard let category = selectedCategory(for: payment) ?? suggestion else { return .needed("Choose a category") }
+            isSuggested = isSuggested || suggestion != nil
+            if !names.contains(category.name) { names.append(category.name) }
+        }
+        let isOneSaver = Set(payments.compactMap(\.interest?.saverID)).count == 1
+        let text = isOneSaver ? names.formatted(.list(type: .and)) : "Each Saver's own category"
+        return isSuggested ? .suggested(text) : .settled(text)
+    }
+
+    /// What past interest in the Saver's YNAB account was given, then what the Saver pays for,
+    /// then the only category named like it. Never Ready to Assign.
+    private func likelyInterestCategory(for source: InterestSource) -> YNABCategory? {
+        func category(id: String) -> YNABCategory? {
+            categories.lazy.flatMap(\.categories).first { $0.id == id }
+        }
+        if !interestOutcome.sharedAccountIDs.contains(source.ynabAccountID) {
+            let usual = interestOutcome.usualCategoryIDs[source.ynabAccountID] ?? []
+            if let category = usual.lazy.compactMap(category).first { return category }
+            let covered = categoryHabits.categoryIDs(coveredFrom: source.ynabAccountID)
+            if covered.count == 1, let category = category(id: covered[0]) { return category }
+        }
+        let alike = categories.flatMap(\.categories).filter { PayeeNames.alike($0.name, source.saverName) }
+        return alike.count == 1 ? alike[0] : nil
+    }
+
+    /// The first day whose entries in a Saver's YNAB account can match interest of the period.
+    private var interestEntriesSince: LocalDate {
+        localDate(from: resultsStartDate ?? settings.startDate).adding(days: -settings.tolerance)
+    }
+
+    private func matchInterest(in reading: SaverInterestReading) -> SaverInterestOutcome {
+        guard settings.saverInterest == true else { return .none }
+        return SaverInterestOutcome(
+            reading: reading,
+            directory: saverDirectory,
+            entriesSince: interestEntriesSince,
+            parameters: reconciliationParameters
+        )
+    }
+
+    /// For when the plan, an account or the setting changes: what was read doesn't apply any more.
+    private func forgetInterest() {
+        selectedRowIDs.subtract(interestReading.paymentIDs)
+        interestReading = SaverInterestReading()
+        interestOutcome = .none
     }
 
     /// The engine's rows, one per entry: a covered purchase and its cover are still two.
@@ -934,9 +1114,12 @@ final class ReconcileViewModel {
         let covers = self.covers(in: groups.flatMap(\.rows))
         let pairedCoverIDs = Set(covers.values.map(\.upID))
         // Newest first; `sorted` keeps the engine's order for rows on the same day.
-        let sentRows = groups.flatMap(\.rows).filter(isLocked).sorted { $0.date > $1.date }
+        let sentRows = (groups.flatMap(\.rows) + interestPayments).filter(isLocked).sorted { $0.date > $1.date }
+        let interest = ActionRow.interest(interestToEnter).map { [$0] } ?? []
+        let corrections = interestCorrections
         let pendingGroups = groups.map { group in
-            let rows = group.rows
+            let engineRows = group.id == .amend ? group.rows + corrections : group.rows
+            let entries = engineRows
                 .filter { !isLocked($0) && !pairedCoverIDs.contains($0.id) }
                 .map { row in
                     var row = row
@@ -944,6 +1127,8 @@ final class ReconcileViewModel {
                     return row
                 }
                 .sorted { $0.date > $1.date }
+            // Interest is one row at the top, whatever its dates.
+            let rows = group.id == .add ? interest + entries : entries
             return ActionGroup(
                 id: group.id,
                 title: group.title,
@@ -965,9 +1150,12 @@ final class ReconcileViewModel {
         ]
     }
 
-    /// A covered purchase counts once.
+    /// A covered purchase counts once, and so does all the interest together.
     var selectedSendCount: Int {
-        selectedRowIDs.subtracting(covers(in: entryRows).values.map(\.upID)).count
+        let everyday = selectedRowIDs
+            .subtracting(covers(in: entryRows).values.map(\.upID))
+            .subtracting(interestReading.paymentIDs)
+        return everyday.count + (isInterestSelected ? 1 : 0)
     }
 
     var hasRowsNeedingAction: Bool {
@@ -1007,7 +1195,8 @@ final class ReconcileViewModel {
         guard balanceWarning == nil else { return "Reconcile" }
         if hasNoDiscrepancies { return "Reconciled" }
         // The balances are from before the send, so what was just sent still shows as a difference.
-        let sent = actionGroups.first { $0.id == .sent }?.subtotalCents ?? 0
+        // Interest isn't in the everyday account, so it explains nothing here.
+        let sent = entryRows.filter(isLocked).reduce(0) { $0 + $1.balanceEffectCents }
         if sent != 0, difference == sent { return "All sent" }
         return difference == 0 ? "Reconcile" : "\(Money(cents: abs(difference)).dollars) apart"
     }
@@ -1312,6 +1501,7 @@ final class ReconcileViewModel {
     /// Saves a choice and its display name straight away. A different plan clears the
     /// YNAB account, which belongs to the old plan.
     func select(_ option: PickerOption, for kind: AccountPickerKind) {
+        if option.id != selectedOptionID(for: kind) { forgetInterest() }
         switch kind {
         case .ynabPlan:
             if option.id != settings.ynabPlanID {
@@ -1519,6 +1709,7 @@ final class ReconcileViewModel {
         let timeZone = TimeZone.current
         let parameters = reconciliationParameters
         let saverLinks = self.saverLinks
+        let readsInterest = settings.saverInterest == true
         let transport = self.transport
         let progress: @Sendable (RefreshProgress) async -> Void = { [weak self] value in
             await self?.setRefreshProgress(value, operationID: operationID)
@@ -1538,6 +1729,7 @@ final class ReconcileViewModel {
                     timeZone: timeZone,
                     parameters: parameters,
                     saverLinks: saverLinks,
+                    readsInterest: readsInterest,
                     transport: transport,
                     progress: progress
                 )
@@ -1547,7 +1739,9 @@ final class ReconcileViewModel {
                 let output = try await task.value
                 guard refreshID == operationID else { return }
                 // Something sent earlier may have arrived. Logged before the results are shown.
-                let isLogSaved = logArrivals(in: output.ynab, planID: planID, accountID: accountID) != nil
+                var entries = output.interest?.entries ?? [:]
+                entries[accountID] = output.ynab
+                let isLogSaved = logArrivals(in: entries, planID: planID, accountID: accountID) != nil
                 upTransactions = output.up
                 ynabTransactions = output.ynab
                 categories = output.categories.groups
@@ -1556,6 +1750,8 @@ final class ReconcileViewModel {
                 upAccounts = output.upAccounts
                 ynabAccounts = output.ynabAccounts
                 accountBalances = output.accountBalances
+                interestReading = output.interest ?? SaverInterestReading()
+                resultsStartDate = startDate
                 learnCategories(from: output.history)
                 if parameters.sentIDs == reconciliationParameters.sentIDs {
                     installReconciliation(output.reconciliation)
@@ -1565,9 +1761,14 @@ final class ReconcileViewModel {
                 }
                 lastRefreshDate = Date()
                 reconciledStartDate = startDate
-                resultsStartDate = startDate
                 defaults.set(lastRefreshDate, forKey: DefaultsKey.lastRefresh)
-                statusMessage = isLogSaved ? nil : Self.logNotSavedMessage
+                statusMessage = if !isLogSaved {
+                    Self.logNotSavedMessage
+                } else if output.interest == nil {
+                    Self.interestNotCheckedMessage
+                } else {
+                    nil
+                }
             } catch is CancellationError {
                 statusMessage = nil
             } catch RefreshFailure.ynabUnauthorized where mayRenew && hasYNABRefreshToken {
@@ -1633,6 +1834,12 @@ final class ReconcileViewModel {
             } else {
                 try credentials.save(ynabToken, for: .ynabToken)
             }
+            if settings.saverInterest != true
+                || settings.ynabPlanID != (accountSettings.ynabPlanID ?? "")
+                || settings.ynabAccountID != (accountSettings.ynabAccountID ?? "")
+                || settings.upAccountID != (accountSettings.upAccountID ?? "") {
+                forgetInterest()
+            }
             // A raw ID typed in the Debug fields no longer matches its saved name.
             if settings.ynabPlanID != (accountSettings.ynabPlanID ?? "") {
                 setName(nil, key: DefaultsKey.ynabPlanName)
@@ -1694,7 +1901,11 @@ final class ReconcileViewModel {
 
     func draft(for row: ActionRow) -> TransactionDraft {
         if let draft = drafts[row.id] { return draft }
-        return TransactionDraft(payee: row.title, categoryID: nil, categoryName: nil)
+        return TransactionDraft(
+            payee: row.interest == nil ? row.title : "Interest",
+            categoryID: nil,
+            categoryName: nil
+        )
     }
 
     func setPayee(_ payee: String, for rowID: String) {
@@ -1720,9 +1931,12 @@ final class ReconcileViewModel {
     /// the row has none. It is only shown: the person confirms it with the row's radio button, or
     /// chooses another.
     func suggestedCategory(for row: ActionRow) -> YNABCategory? {
-        guard row.isSendable, row.transfer == nil, !isLocked(row), draft(for: row).categoryID == nil else {
-            return nil
-        }
+        guard row.isSendable, row.transfer == nil, !isLocked(row) else { return nil }
+        // A payment of interest whose category is gone from YNAB needs one again.
+        let hasCategory = row.interest == nil
+            ? draft(for: row).categoryID != nil
+            : selectedCategory(for: row) != nil
+        guard !hasCategory else { return nil }
         return likelyCategories(for: row).first
     }
 
@@ -1740,6 +1954,7 @@ final class ReconcileViewModel {
     /// The payee's categories, then the Saver's. A Saver that pays for one thing says more than the
     /// payee, so its only category goes first.
     private func likelyCategories(for row: ActionRow) -> [YNABCategory] {
+        if let source = row.interest { return [likelyInterestCategory(for: source)].compactMap { $0 } }
         let usual = usualCategories(for: row)
         let covered = saverCategories(for: row)
         var seen: Set<String> = []
@@ -1774,11 +1989,17 @@ final class ReconcileViewModel {
         // A transfer has no category.
         guard row.transfer == nil else { return }
         if let category, category.id == readyToAssign?.id, !offersReadyToAssign(for: row) { return }
-        var draft = drafts[row.id] ?? TransactionDraft(payee: row.title, categoryID: nil, categoryName: nil)
+        var draft = draft(for: row)
         let wasCategoryRequired = draft.categoryID == nil
         draft.categoryID = category?.id
         draft.categoryName = category?.name
         drafts[row.id] = draft
+
+        // Interest is ticked as a whole, on the main screen, and never by choosing a category.
+        guard row.interest == nil else {
+            untickPartlySelectedInterest()
+            return
+        }
 
         if category == nil {
             selectedRowIDs.subtract(entryIDs(for: row))
@@ -1826,6 +2047,10 @@ final class ReconcileViewModel {
     /// Ticks or unticks a row. On a row with a suggested category, this confirms the suggestion.
     func toggleSelection(for row: ActionRow) {
         guard balanceWarning == nil, !pushedLogNeedsReset else { return }
+        guard row.payments.isEmpty else {
+            toggleInterest()
+            return
+        }
         if let suggestion = suggestedCategory(for: row) {
             setCategory(suggestion, for: row)
             return
@@ -1853,8 +2078,9 @@ final class ReconcileViewModel {
             statusMessage = "Add YNAB plan and account IDs in Settings before reviewing."
             return
         }
-        let selections = sendableRows
-            .filter { selectedRowIDs.contains($0.id) }
+        // The everyday entries first, then the interest: `preparedSend` keeps that order.
+        let selections = (sendableRows.filter { selectedRowIDs.contains($0.id) }
+            + (isInterestSelected ? interestToEnter : []))
             .map {
                 let draft = draft(for: $0)
                 return SendSelection(rowID: $0.id, categoryID: draft.categoryID, payee: draft.payee)
@@ -1862,6 +2088,7 @@ final class ReconcileViewModel {
         let prepared = preparedSend(
             for: selections,
             reconciliation: reconciliation,
+            interest: interestOutcome,
             accountID: settings.ynabAccountID
         )
         guard prepared.rejections.isEmpty,
@@ -1885,25 +2112,44 @@ final class ReconcileViewModel {
         sendResultMessage = nil
     }
 
+    /// The everyday entries, then the interest. `selections` are in that order already.
     private func preparedSend(
         for selections: [SendSelection],
         reconciliation: Reconciliation,
+        interest: SaverInterestOutcome,
         accountID: String
     ) -> PreparedSend {
+        let interestIDs = interestReading.paymentIDs
         let directory = saverDirectory
         let unlinkedSavers = Set(directory.unlinkedSavers.map(\.id))
         let unlinkedSaverUpIDs = upTransactions
             .filter { $0.transferAccountID.map(unlinkedSavers.contains) ?? false }
             .map(\.id)
-        return YNABPayloadBuilder().build(
+        let pushedIDs = Set(pushedLog.keys)
+        let everyday = YNABPayloadBuilder().build(
             reconciliation: reconciliation,
             upTransactions: upTransactions,
-            selections: selections,
+            selections: selections.filter { !interestIDs.contains($0.rowID) },
             accountID: accountID,
             heldStatus: settings.heldStatus,
-            pushedIDs: Set(pushedLog.keys),
+            pushedIDs: pushedIDs,
             transferPayeeIDs: directory.transferPayeeIDs,
             unlinkedSaverUpIDs: Set(unlinkedSaverUpIDs)
+        )
+        let payments = YNABPayloadBuilder().buildInterest(
+            missing: interest.missing.compactMap { interest.payments[$0] }.map {
+                InterestToEnter(transaction: $0.transaction, accountID: $0.source.ynabAccountID)
+            },
+            selections: selections.filter { interestIDs.contains($0.rowID) },
+            pushedIDs: pushedIDs
+        )
+        return PreparedSend(
+            request: YNABCreateRequest(
+                transactions: everyday.request.transactions + payments.request.transactions
+            ),
+            sourceIDs: everyday.sourceIDs + payments.sourceIDs,
+            rejections: everyday.rejections + payments.rejections,
+            skippedLoggedRowIDs: everyday.skippedLoggedRowIDs + payments.skippedLoggedRowIDs
         )
     }
 
@@ -1920,15 +2166,20 @@ final class ReconcileViewModel {
         guard let payloadData = try? prepared.request.encoded(),
               let payloadJSON = String(data: payloadData, encoding: .utf8) else { return nil }
         let entries = zip(prepared.request.transactions, prepared.sourceIDs).map { transaction, ids in
-            ReviewRow(
+            // Only interest is made in another account than the everyday one.
+            let source = transaction.accountID == accountID
+                ? nil
+                : ids.first.flatMap { interestOutcome.payments[$0]?.source }
+            return ReviewRow(
                 id: ids.joined(separator: ":"),
                 date: transaction.date,
-                payee: reviewTitle(for: transaction),
+                payee: source?.title ?? reviewTitle(for: transaction),
                 category: transaction.categoryID.map(categoryName) ?? "Transfer, no category",
                 cents: transaction.amount / 10,
                 saverAccount: transferAccount(for: transaction).map {
                     ReviewAccount(id: $0.id, name: $0.name)
-                }
+                },
+                madeIn: source.map { ReviewAccount(id: $0.ynabAccountID, name: $0.ynabAccountName) }
             )
         }
         let entryIDs = Set(entries.map(\.id))
@@ -2030,14 +2281,11 @@ final class ReconcileViewModel {
         let client = YNABClient(token: ynabToken, httpClient: RetryingHTTPClient(transport: transport))
         // Someone else may have entered these since the last refresh, or an earlier send may have
         // arrived late.
+        let interestAccountIDs = self.interestAccountIDs(for: review)
         let ynabIDsBefore: Set<String>
         let late: UnresolvedSend.Arrivals
         do {
-            let latest = try await client.fetchTransactions(
-                planID: review.planID,
-                accountID: review.accountID,
-                since: localDate(from: resultsStartDate ?? settings.startDate)
-            )
+            let latest = try await readEntries(for: review, interestAccountIDs: interestAccountIDs, with: client)
             guard let arrivals = logArrivals(
                 in: latest,
                 planID: review.planID,
@@ -2049,7 +2297,7 @@ final class ReconcileViewModel {
             }
             // Cleared after the create, so nothing slow comes between the check and the create.
             late = arrivals
-            ynabIDsBefore = Set(latest.map(\.id))
+            ynabIDsBefore = Set(latest.values.joined().map(\.id))
         } catch {
             sendResultMessage = sendFailureMessage(
                 for: error,
@@ -2086,17 +2334,17 @@ final class ReconcileViewModel {
             // Logged before reading, so nothing that happens next can lose it.
             guard logAsSent(review.prepared.sourceIDs.flatMap { $0 }) else { return }
             await clearSaverSides(late.saverSideIDs + saverSideIDs, planID: review.planID, with: client)
-            var reading = await readYNABAgain(for: review, with: client)
+            var reading = await readYNABAgain(for: review, interestAccountIDs: interestAccountIDs, with: client)
             if let first = reading, arrivedCount(of: review, in: first) < review.selections.count {
                 await pause(.seconds(3))
-                reading = await readYNABAgain(for: review, with: client) ?? first
+                reading = await readYNABAgain(for: review, interestAccountIDs: interestAccountIDs, with: client) ?? first
             }
             closeReview(installing: reading)
         } else {
             self.review?.mayHaveBeenSent = true
             keepUnresolved(review, ynabIDsBefore: ynabIDsBefore)
             await clearSaverSides(late.saverSideIDs, planID: review.planID, with: client)
-            await resolveUnclearSend(of: review, with: client)
+            await resolveUnclearSend(of: review, interestAccountIDs: interestAccountIDs, with: client)
         }
     }
 
@@ -2127,15 +2375,23 @@ final class ReconcileViewModel {
     }
 
     /// Finds out what an unclear answer to the create meant.
-    private func resolveUnclearSend(of review: SendReview, with client: YNABClient) async {
+    private func resolveUnclearSend(
+        of review: SendReview,
+        interestAccountIDs: Set<String>,
+        with client: YNABClient
+    ) async {
         for attempt in 1...2 {
             if attempt > 1 { await pause(.seconds(3)) }
-            guard let reading = await readYNABAgain(for: review, with: client) else {
+            guard let reading = await readYNABAgain(
+                for: review,
+                interestAccountIDs: interestAccountIDs,
+                with: client
+            ) else {
                 sendResultMessage = Self.maybeSentMessage
                 return
             }
             guard let arrived = logArrivals(
-                in: reading.transactions,
+                in: reading.entries,
                 planID: review.planID,
                 accountID: review.accountID
             ) else { return }
@@ -2169,10 +2425,10 @@ final class ReconcileViewModel {
         unresolvedSend = unresolved
     }
 
-    /// Logs as sent what YNAB holds now of an earlier unclear send, and returns it. Nil when the
-    /// log can't be saved.
+    /// Logs as sent what YNAB holds now of an earlier unclear send, and returns it. `ynab` has the
+    /// entries of each account read. Nil when the log can't be saved.
     private func logArrivals(
-        in ynab: [YNABTransaction],
+        in ynab: [String: [YNABTransaction]],
         planID: String,
         accountID: String
     ) -> UnresolvedSend.Arrivals? {
@@ -2191,17 +2447,44 @@ final class ReconcileViewModel {
         self.unresolvedSend = nil
     }
 
-    /// Nil when either list can't be read.
-    private func readYNABAgain(for review: SendReview, with client: YNABClient) async -> YNABReading? {
-        let since = localDate(from: resultsStartDate ?? settings.startDate)
-        async let transactions = client.fetchTransactions(
-            planID: review.planID,
-            accountID: review.accountID,
-            since: since
-        )
+    /// The YNAB accounts of the interest in the review and in the unresolved send.
+    private func interestAccountIDs(for review: SendReview) -> Set<String> {
+        var ids = Set(review.entries.compactMap(\.madeIn?.id))
+        if let unresolvedSend, unresolvedSend.planID == review.planID, unresolvedSend.accountID == review.accountID {
+            ids.formUnion(unresolvedSend.entries.map(\.transaction.accountID))
+        }
+        return ids.subtracting([review.accountID])
+    }
+
+    /// The entries of the everyday account and of those with interest, by account. All or nothing.
+    private func readEntries(
+        for review: SendReview,
+        interestAccountIDs: Set<String>,
+        with client: YNABClient
+    ) async throws -> [String: [YNABTransaction]] {
+        let planID = review.planID
+        var starts = Dictionary(uniqueKeysWithValues: interestAccountIDs.map { ($0, interestEntriesSince) })
+        starts[review.accountID] = localDate(from: resultsStartDate ?? settings.startDate)
+        return try await withThrowingTaskGroup(of: (String, [YNABTransaction]).self) { group in
+            for (accountID, since) in starts {
+                group.addTask {
+                    (accountID, try await client.fetchTransactions(planID: planID, accountID: accountID, since: since))
+                }
+            }
+            return try await group.reduce(into: [:]) { $0[$1.0] = $1.1 }
+        }
+    }
+
+    /// Nil when any of the lists can't be read.
+    private func readYNABAgain(
+        for review: SendReview,
+        interestAccountIDs: Set<String>,
+        with client: YNABClient
+    ) async -> YNABReading? {
+        async let entries = readEntries(for: review, interestAccountIDs: interestAccountIDs, with: client)
         async let accounts = client.fetchAccounts(planID: review.planID)
         do {
-            return try await YNABReading(transactions: transactions, accounts: accounts)
+            return try await YNABReading(entries: entries, accounts: accounts)
         } catch {
             return nil
         }
@@ -2211,16 +2494,26 @@ final class ReconcileViewModel {
     private func arrivedCount(of review: SendReview, in reading: YNABReading) -> Int {
         let result = Reconciler().reconcile(
             up: upTransactions,
-            ynab: reading.transactions,
+            ynab: reading.entries[review.accountID] ?? [],
             parameters: reconciliationParameters
         )
-        return review.selections.count { removalReason(rowID: $0.rowID, in: result) == .alreadyInYNAB }
+        let interest = matchInterest(in: updatedInterest(with: reading.entries))
+        return review.selections.count {
+            removalReason(rowID: $0.rowID, in: result, interest: interest) == .alreadyInYNAB
+        }
+    }
+
+    private func updatedInterest(with latest: [String: [YNABTransaction]]) -> SaverInterestReading {
+        var reading = interestReading
+        reading.update(with: latest, since: interestEntriesSince)
+        return reading
     }
 
     /// Shows what YNAB holds after a send. Up wasn't read, so its side and the time of the last
     /// refresh stay as they are.
     private func install(_ reading: YNABReading, accountID: String) {
-        ynabTransactions = reading.transactions
+        ynabTransactions = reading.entries[accountID] ?? []
+        interestReading = updatedInterest(with: reading.entries)
         ynabAccounts = reading.accounts
         if let balances = accountBalances,
            let account = reading.accounts.first(where: { $0.id == accountID }) {
@@ -2258,20 +2551,28 @@ final class ReconcileViewModel {
     /// reviewed request would come out the same. Otherwise the new results are installed and the
     /// review is replaced by one without the rows that can't be sent any more, to be confirmed
     /// again.
-    private func isStillCurrent(_ review: SendReview, against latest: [YNABTransaction]) -> Bool {
+    private func isStillCurrent(_ review: SendReview, against latest: [String: [YNABTransaction]]) -> Bool {
+        let everyday = latest[review.accountID] ?? []
         let result = Reconciler().reconcile(
             up: upTransactions,
-            ynab: latest,
+            ynab: everyday,
             parameters: reconciliationParameters
         )
-        let prepared = preparedSend(for: review.selections, reconciliation: result, accountID: review.accountID)
+        let latestInterest = updatedInterest(with: latest)
+        let prepared = preparedSend(
+            for: review.selections,
+            reconciliation: result,
+            interest: matchInterest(in: latestInterest),
+            accountID: review.accountID
+        )
         if result.totals.identityHolds,
            prepared.request == review.prepared.request,
            prepared.sourceIDs == review.prepared.sourceIDs {
             return true
         }
 
-        ynabTransactions = latest
+        ynabTransactions = everyday
+        interestReading = latestInterest
         installReconciliation(result)
         replaceReview(review)
         return false
@@ -2288,6 +2589,7 @@ final class ReconcileViewModel {
         let prepared = preparedSend(
             for: review.selections,
             reconciliation: reconciliation,
+            interest: interestOutcome,
             accountID: review.accountID
         )
         // A row's id is the last of its Up ids: its own, or the repayment of a shared cost.
@@ -2298,7 +2600,7 @@ final class ReconcileViewModel {
             // Logged since the review was made: it arrived, whatever it is matched to.
             reasons[entry.id] = pushedLog[selection.rowID] != nil
                 ? .alreadyInYNAB
-                : removalReason(rowID: selection.rowID, in: reconciliation)
+                : removalReason(rowID: selection.rowID, in: reconciliation, interest: interestOutcome)
         }
         let removed = Self.removedRows(from: review, reasons: reasons)
         guard let updated = makeReview(
@@ -2341,7 +2643,13 @@ final class ReconcileViewModel {
         }
     }
 
-    private func removalReason(rowID: String, in result: Reconciliation) -> RemovedRow.Reason {
+    private func removalReason(
+        rowID: String,
+        in result: Reconciliation,
+        interest: SaverInterestOutcome
+    ) -> RemovedRow.Reason {
+        if interest.matched.contains(where: { $0.upID == rowID }) { return .alreadyInYNAB }
+        if interest.corrections.contains(where: { $0.upID == rowID }) { return .differentAmount }
         if result.matched.contains(where: { $0.upID == rowID })
             || result.splitsInYNAB.contains(where: { $0.depositID == rowID }) {
             return .alreadyInYNAB
@@ -2389,6 +2697,8 @@ final class ReconcileViewModel {
             pushedLog = [:]
             try pushedLogStorage.save([:])
             pushedLogNeedsReset = false
+            // Interest that was sent can be back among the payments to enter.
+            untickPartlySelectedInterest()
             statusMessage = "Pushed log cleared."
         } catch {
             statusMessage = "The pushed log could not be cleared."
@@ -2404,10 +2714,12 @@ final class ReconcileViewModel {
         readyToAssign: YNABCategory? = nil,
         upAccounts: [UpAccountSummary] = [],
         ynabAccounts: [YNABAccountSummary] = [],
-        history: [YNABTransaction]? = nil
+        history: [YNABTransaction]? = nil,
+        interest: SaverInterestReading = SaverInterestReading()
     ) {
         upTransactions = up
         ynabTransactions = ynab
+        interestReading = interest
         self.categories = categories
         self.payees = payees
         self.readyToAssign = readyToAssign
@@ -2457,6 +2769,7 @@ final class ReconcileViewModel {
         timeZone: TimeZone,
         parameters: ReconciliationParameters,
         saverLinks: [String: SaverLink],
+        readsInterest: Bool,
         transport: any HTTPTransport,
         progress: @escaping @Sendable (RefreshProgress) async -> Void
     ) async throws -> RefreshOutput {
@@ -2516,6 +2829,20 @@ final class ReconcileViewModel {
             )
             parameters.transferLinks = directory.transferLinks
             parameters.unlinkedSavers = Set(directory.unlinkedSavers.map(\.id))
+            let interest: SaverInterestReading? = if readsInterest {
+                try await readInterest(
+                    links: directory.linkedSavers.map { ($0.saver.id, $0.ynabAccountID) },
+                    // No cache, as for the history.
+                    upClient: UpClient(token: upToken, httpClient: httpClient),
+                    ynabClient: YNABClient(token: ynabToken, httpClient: httpClient),
+                    planID: planID,
+                    since: since,
+                    entriesSince: min(historySince, since.adding(days: -parameters.tolerance)),
+                    timeZone: timeZone
+                )
+            } else {
+                SaverInterestReading()
+            }
             try Task.checkCancellation()
             await progress(.reconciling(up: up.count, ynab: ynab.count))
             let reconciliation = try Reconciler().reconcileCancellable(
@@ -2540,8 +2867,61 @@ final class ReconcileViewModel {
                     upCents: upBalance,
                     ynabCents: ynabBalance
                 ),
-                reconciliation: reconciliation
+                reconciliation: reconciliation,
+                interest: interest
             )
+        }
+    }
+
+    /// The interest of each linked Saver, and the entries of the YNAB accounts of those that have
+    /// some. Nil when any of it can't be read, which never fails the refresh; a rejected YNAB
+    /// token and a cancellation still do.
+    private nonisolated static func readInterest(
+        links: [(saverID: String, ynabAccountID: String)],
+        upClient: UpClient,
+        ynabClient: YNABClient,
+        planID: String,
+        since: LocalDate,
+        entriesSince: LocalDate,
+        timeZone: TimeZone
+    ) async throws -> SaverInterestReading? {
+        do {
+            let payments = try await withThrowingTaskGroup(of: (String, [UpTransaction]).self) { group in
+                for link in links {
+                    group.addTask {
+                        let all = try await upClient.fetchTransactions(
+                            since: since,
+                            timeZone: timeZone,
+                            accountID: link.saverID
+                        )
+                        return (link.saverID, all.filter(SaverInterest.isInterest))
+                    }
+                }
+                return try await group.reduce(into: [String: [UpTransaction]]()) { result, saver in
+                    if !saver.1.isEmpty { result[saver.0] = saver.1 }
+                }
+            }
+            let accountIDs = Set(links.filter { payments[$0.saverID] != nil }.map(\.ynabAccountID))
+            let entries = try await withThrowingTaskGroup(of: (String, [YNABTransaction]).self) { group in
+                for accountID in accountIDs {
+                    group.addTask {
+                        (accountID, try await ynabCall {
+                            try await ynabClient.fetchTransactions(
+                                planID: planID,
+                                accountID: accountID,
+                                since: entriesSince
+                            )
+                        })
+                    }
+                }
+                return try await group.reduce(into: [String: [YNABTransaction]]()) { $0[$1.0] = $1.1 }
+            }
+            return SaverInterestReading(payments: payments, entries: entries)
+        } catch RefreshFailure.ynabUnauthorized {
+            throw RefreshFailure.ynabUnauthorized
+        } catch {
+            try Task.checkCancellation()
+            return nil
         }
     }
 
@@ -2586,12 +2966,16 @@ final class ReconcileViewModel {
 
     private func installReconciliation(_ result: Reconciliation) {
         reconciliation = result
+        interestOutcome = matchInterest(in: interestReading)
         balanceWarning = result.totals.identityHolds
             ? nil
             : "The action totals do not equal the Up–YNAB difference. Do not send anything."
         if result.totals.identityHolds {
-            selectedRowIDs.formIntersection(Set(sendableRows.filter(isReadyToSend).map(\.id)))
+            selectedRowIDs.formIntersection(
+                Set((sendableRows.filter(isReadyToSend) + interestToEnter).map(\.id))
+            )
             tickCoversWithTheirPurchases()
+            untickPartlySelectedInterest()
         } else {
             selectedRowIDs.removeAll()
         }
@@ -2745,6 +3129,11 @@ final class ReconcileViewModel {
         defaults.set(answer, forKey: DefaultsKey.clearSaverSide)
     }
 
+    private func persistSaverInterestAnswer() {
+        guard let answer = settings.saverInterest else { return }
+        defaults.set(answer, forKey: DefaultsKey.saverInterest)
+    }
+
     private func persistParameters() {
         defaults.set(settings.partnerHandles, forKey: DefaultsKey.partners)
         defaults.set(settings.sharedAccount, forKey: DefaultsKey.sharedAccount)
@@ -2758,6 +3147,7 @@ final class ReconcileViewModel {
         defaults.set(settings.heldStatus, forKey: DefaultsKey.heldStatus)
         defaults.set(settings.dryRun, forKey: DefaultsKey.dryRun)
         persistSaverSideAnswer()
+        persistSaverInterestAnswer()
     }
 
     private static func loadSettings(
@@ -2781,6 +3171,7 @@ final class ReconcileViewModel {
         settings.dryRun = defaults.bool(forKey: DefaultsKey.dryRun)
         // Missing in what earlier versions saved: not asked yet.
         settings.clearSaverSide = defaults.object(forKey: DefaultsKey.clearSaverSide) as? Bool
+        settings.saverInterest = defaults.object(forKey: DefaultsKey.saverInterest) as? Bool
         return settings
     }
 

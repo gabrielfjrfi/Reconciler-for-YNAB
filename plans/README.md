@@ -41,6 +41,11 @@ this section and the rest disagree, this section wins.
   `-FixtureTwinPurchases` (two equal purchases on one day), both with
   `-FixtureSendUnclear` (YNAB saves a send but answers 500). From plan 032,
   `-FixtureClearFails` (clearing the Saver side of a transfer answers 500).
+  From plan 034, with `-FixtureSaverLinks`: `-FixtureSaverInterest` (interest to
+  enter for two Savers), also with `-FixtureInterestProblems` (one has no
+  category and one was entered with another amount) or `-FixtureSendUnclear`;
+  and `-FixtureInterestQuestion` (the card that asks before reading the Savers'
+  YNAB accounts).
 - **Real data:** the owner runs `scripts/report.sh [--since YYYY-MM-DD]` and
   the coordinator reads `reports/<latest>/report.txt` (gitignored, never
   committed).

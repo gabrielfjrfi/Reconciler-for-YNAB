@@ -30,6 +30,7 @@ their own Up token and signing in to their own YNAB.
 - Shared-cost shortlist to pick or reject the purchase behind a repayment.
 - Review and send to YNAB, with duplicate protection.
 - Sign in with YNAB and stay signed in; guided setup without typing IDs.
+- Enter the interest Up pays into Savers in their own YNAB accounts.
 - "Try with sample data" for anyone without accounts, including App Review.
 
 ## Non-goals

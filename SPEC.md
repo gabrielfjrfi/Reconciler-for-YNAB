@@ -90,7 +90,8 @@ Everything left over is a genuine gap.
 
 With `sharedAccount` on, 1s, 1p, 3, 4, 4f, 5 and 4r are skipped and everything
 passes through them. 1t, 1a, 1h, 1b, 2 and 6 are unchanged. A payment to a
-listed partner can still match in 1a or 1b.
+listed partner can still match in 1a or 1b. Saver interest is matched
+separately, outside the passes (§12).
 
 ### Pass 1t — Transfers to and from linked Savers
 
@@ -611,3 +612,33 @@ nothing fits, a merchant refund competing against a larger same-merchant charge,
 a pending transaction, and a cost fully repaid.
 
 Between them every branch in §3 to §5 is exercised.
+
+---
+
+## 12. Saver interest
+
+Interest is paid into a Saver, so it isn't among the transactions of the
+account being reconciled. It is matched on its own, after the passes and
+independently of them: it never enters a pass, the output of §6 or the
+balance identity of §7.
+
+**Interest** is an Up transaction on a linked Saver's own account with
+`transactionType == "Interest"`, no `transferAccount`, a positive amount and
+status `SETTLED`. Nothing else on a Saver is used: a move to or from it is
+already handled in pass 1t, and reading it again from the other side would
+count it twice.
+
+For each YNAB account, take the interest of every Saver linked to it and the
+account's own entries, from `tolerance` days before the period on. An entry can
+match when it is money in, not deleted and not a transfer. Payee and category
+don't matter, because people enter interest under any name.
+
+1. **Match:** the same amount and `|up.date − ynab.date| ≤ tolerance`. Rank by
+   date gap, sent first (`sentIDs`), Up date, Up id, YNAB id; one-to-one.
+2. **Correction:** on what is left, `0 < |up.cents − ynab.cents| ≤
+   amendTolerance` and a date gap of at most `amendDays`. Rank by difference,
+   date gap, YNAB id, Up id; one-to-one.
+3. **Missing:** the rest of the interest. It is entered in the Saver's YNAB
+   account as money in.
+
+Entries left over are not reported.

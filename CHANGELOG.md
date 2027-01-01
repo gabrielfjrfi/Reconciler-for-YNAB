@@ -6,6 +6,10 @@ release, the section is renamed to the version and becomes the App Store
 "What's new" text. Plan numbers are in brackets.
 
 ## Unreleased
+- Interest that Up pays into your Savers can be entered in YNAB: one "Saver
+  interest" row, each amount in the Saver's own account and category. Interest
+  you've already entered isn't offered again. The app asks once before it reads
+  those accounts, and you can change your answer in Settings, Advanced. [034]
 - The app can mark the Saver side of a transfer as cleared right after sending.
   It asks once, and you can change your answer in Settings, Advanced. [032]
 - Suggested categories have the same diamond and colour in the category card as

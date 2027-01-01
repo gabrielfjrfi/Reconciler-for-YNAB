@@ -5,11 +5,11 @@ permalink: /privacy
 
 # Reconciler for YNAB Privacy Policy
 
-**Last updated:** 29 December 2026
+**Last updated:** 1 January 2027
 
 This Privacy Policy describes how Reconciler for YNAB ("the app") accesses, uses, stores
 and protects data. The app is an independent iPhone application that compares
-a user's Up Bank transactions with one account in the user's YNAB plan and
+a user's Up Bank transactions with the user's YNAB plan and
 assists the user in entering transactions that are missing. The app is not
 affiliated with, sponsored by or endorsed by YNAB (You Need A Budget), Up or
 Bendigo and Adelaide Bank.
@@ -24,7 +24,12 @@ transactions against the user's YNAB account. It is used for no other purpose.
   delete any data in Up.
 - **YNAB.** Following sign-in with YNAB, the app reads the user's plans,
   accounts, categories, payees and the transactions of the account selected by
-  the user. The only data the app writes to YNAB is new transactions that the
+  the user. Where the user has consented within the app to the entry of interest
+  paid on savings accounts, the app also reads the transactions of those YNAB
+  accounts that the user has linked to an Up savings account into which interest
+  has been paid, solely to establish whether that interest has already been
+  recorded and to suggest a category for it. That consent may be withdrawn at
+  any time in the app's settings. The only data the app writes to YNAB is new transactions that the
   user has reviewed and confirmed (date, amount, payee name, category, memo
   and cleared status; YNAB creates a payee where the name is new).
   Where the user confirms a transfer to or from a savings account, YNAB

@@ -136,8 +136,72 @@ public struct SendRejection: Equatable, Sendable {
     }
 }
 
+/// Interest still to enter, and the YNAB account of the Saver it was paid into.
+public struct InterestToEnter: Equatable, Sendable {
+    public let transaction: UpTransaction
+    public let accountID: String
+
+    public init(transaction: UpTransaction, accountID: String) {
+        self.transaction = transaction
+        self.accountID = accountID
+    }
+}
+
 public struct YNABPayloadBuilder: Sendable {
     public init() {}
+
+    /// Creates for Saver interest (SPEC.md §12), each in its Saver's own YNAB account. Rejects
+    /// and skips rows as `build` does.
+    public func buildInterest(
+        missing: [InterestToEnter],
+        selections: [SendSelection],
+        pushedIDs: Set<String>
+    ) -> PreparedSend {
+        let missingByID = Dictionary(missing.map { ($0.transaction.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var transactions: [YNABCreateTransaction] = []
+        var sourceIDs: [[String]] = []
+        var rejections: [SendRejection] = []
+        var skippedLoggedRowIDs: [String] = []
+
+        for selection in selections {
+            let categoryID = selection.categoryID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !categoryID.isEmpty else {
+                rejections.append(.init(rowID: selection.rowID, reason: .missingCategory))
+                continue
+            }
+            let payee = selection.payee.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !payee.isEmpty else {
+                rejections.append(.init(rowID: selection.rowID, reason: .emptyPayee))
+                continue
+            }
+            guard let interest = missingByID[selection.rowID] else {
+                rejections.append(.init(rowID: selection.rowID, reason: .unknownRow))
+                continue
+            }
+            guard !pushedIDs.contains(selection.rowID) else {
+                skippedLoggedRowIDs.append(selection.rowID)
+                continue
+            }
+            transactions.append(
+                YNABCreateTransaction(
+                    accountID: interest.accountID,
+                    date: interest.transaction.date,
+                    amount: interest.transaction.money.ynabMilliunits,
+                    payeeName: String(payee.prefix(200)),
+                    categoryID: categoryID,
+                    cleared: "cleared"
+                )
+            )
+            sourceIDs.append([selection.rowID])
+        }
+
+        return PreparedSend(
+            request: YNABCreateRequest(transactions: transactions),
+            sourceIDs: sourceIDs,
+            rejections: rejections,
+            skippedLoggedRowIDs: skippedLoggedRowIDs
+        )
+    }
 
     public func build(
         reconciliation: Reconciliation,

@@ -79,7 +79,7 @@ struct SendResultView: View {
                         .foregroundStyle(.white)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($isTitleFocused)
-                        .padding(.leading, -16)
+                        .padding(.leading, -20)
                     Text("Left to spend")
                         .accessibilityAddTraits(.isHeader)
                 }

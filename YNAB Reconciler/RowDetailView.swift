@@ -438,7 +438,8 @@ struct CategoryPickerView: View {
 /// A group's name and, over the first amounts of the card, what they are.
 private struct CategorySectionHeader: View {
     let title: String
-    var titleStyle = AnyShapeStyle(.secondary)
+    /// By default the header's own colour, which is already secondary.
+    var titleStyle = AnyShapeStyle(.primary)
     let saysLeftToSpend: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -455,7 +456,6 @@ private struct CategorySectionHeader: View {
                 if !isLargeText { Spacer(minLength: 0) }
                 Text("Left to spend")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
                     // Every row says it.
                     .accessibilityHidden(true)
             }

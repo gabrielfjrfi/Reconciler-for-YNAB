@@ -161,7 +161,7 @@ struct SaverInterestAppTests {
         return banks
     }
 
-    private static let links: [String: SaverLink] = [
+    nonisolated private static let links: [String: SaverLink] = [
         "holiday": .ynabAccount(id: "y-holiday"),
         "rainy": .ynabAccount(id: "y-rainy"),
         "gifts": .notInYNAB
@@ -171,14 +171,14 @@ struct SaverInterestAppTests {
         _ banks: FakeBanks,
         setting: Bool? = true,
         links: [String: SaverLink] = links,
-        credentials: any CredentialStore = PreviewCredentialStore(),
+        credentials: (any CredentialStore)? = nil,
         relay: (any YNABTokenRelaying)? = nil,
-        log: any PushedLogStorage = MemoryPushedLogStorage()
+        log: (any PushedLogStorage)? = nil
     ) -> ReconcileViewModel {
         let model = ReconcileViewModel(
             defaults: defaults,
-            credentials: credentials,
-            pushedLogStorage: log,
+            credentials: credentials ?? PreviewCredentialStore(),
+            pushedLogStorage: log ?? MemoryPushedLogStorage(),
             transport: banks,
             tokenRelay: relay,
             confirmOwner: { true },
@@ -216,7 +216,7 @@ struct SaverInterestAppTests {
     }
 
     /// Ticks the interest and, with `everyday`, Greengrocer, and opens the review.
-    private func reviewing(_ banks: FakeBanks, everyday: Bool = false, log: any PushedLogStorage = MemoryPushedLogStorage()) async throws -> ReconcileViewModel {
+    private func reviewing(_ banks: FakeBanks, everyday: Bool = false, log: (any PushedLogStorage)? = nil) async throws -> ReconcileViewModel {
         let model = makeModel(banks, log: log)
         await model.refresh()
         model.toggleSelection(for: try #require(interestRow(in: model)))

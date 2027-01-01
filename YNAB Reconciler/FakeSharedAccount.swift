@@ -4,7 +4,7 @@ import TransactionKit
 
 #if DEBUG
 /// The made-up interest behind `-FixtureSaverInterest`.
-enum FixtureInterest {
+nonisolated enum FixtureInterest {
     /// To enter for Holiday and Rainy day; Home's was entered by hand.
     case rows
     /// `-FixtureInterestProblems`: no category fits Holiday, and Rainy day's was entered as $14.05.
@@ -299,6 +299,7 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
         let cleared: String
         let deleted = false
         var account_id = "fixture-account"
+        var category_name: String?
     }
 
     private struct CreatedJSON: Encodable {
@@ -344,18 +345,21 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
             cleared: "cleared"
         )] : []
         guard let interest else { return }
-        func byHand(_ id: String, _ date: String, _ amount: Int, _ payee: String, _ category: String, in account: String) -> EntryJSON {
+        func byHand(_ id: String, _ date: String, _ amount: Int, _ payee: String, _ category: YNABCategory, in account: String) -> EntryJSON {
             EntryJSON(
-                id: id, date: date, amount: amount, payee_name: payee, category_id: category,
-                transfer_account_id: nil, transfer_transaction_id: nil, cleared: "cleared", account_id: account
+                id: id, date: date, amount: amount, payee_name: payee, category_id: category.id,
+                transfer_account_id: nil, transfer_transaction_id: nil, cleared: "cleared", account_id: account,
+                category_name: category.name
             )
         }
+        let fund = YNABCategory(id: "fake-emergency", name: "Emergency fund")
+        let rent = YNABCategory(id: "fake-rent", name: "Rent")
         saved += [
-            byHand("fake-old-interest", "2026-12-01", 13_900, "Interest", "fake-emergency", in: "fake-ynab-rainy"),
-            byHand("fake-home-interest", "2027-01-01", 21_450, "Up bonus", "fake-rent", in: "fake-ynab-home")
+            byHand("fake-old-interest", "2026-12-01", 13_900, "Interest", fund, in: "fake-ynab-rainy"),
+            byHand("fake-home-interest", "2027-01-01", 21_450, "Up bonus", rent, in: "fake-ynab-home")
         ]
         if interest == .problems {
-            saved.append(byHand("fake-rainy-typo", "2027-01-01", 14_050, "Interest", "fake-emergency", in: "fake-ynab-rainy"))
+            saved.append(byHand("fake-rainy-typo", "2027-01-01", 14_050, "Interest", fund, in: "fake-ynab-rainy"))
         }
     }
 

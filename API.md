@@ -41,6 +41,12 @@ Each account has `attributes.displayName`, `accountType` (`TRANSACTIONAL`,
 `SAVER` or `HOME_LOAN`), `ownershipType` (`INDIVIDUAL` or `JOINT`) and
 `balance`. One token can list both a person's own accounts and the joint ones.
 
+Interest shows up in the transactions of the Saver it was paid into, not in the
+everyday account: `transactionType` is `"Interest"`, the amount is positive and
+there is no `transferAccount`. To read it, scope the request to the Saver
+(`GET /accounts/{saverId}/transactions`). The engine goes by `transactionType`,
+never by the description (SPEC.md §12).
+
 ### Response shape
 
 ```jsonc

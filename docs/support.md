@@ -43,6 +43,14 @@ cleared right after sending. The app asks once, and you can change your answer
 in Settings > Advanced. It changes nothing else about that entry, and it never
 edits, flags or deletes any other existing transaction.
 
+**Can it enter the interest Up pays into my Savers?**
+Yes, if you turn it on. Link each Saver to its YNAB account first. The app then
+asks once whether to read those YNAB accounts, so that it doesn't enter interest
+you have already recorded. Interest that is missing appears as one line on the
+main screen; tap it to check or change each Saver's category. Each amount is
+entered in the Saver's own YNAB account, and only after you review and confirm
+it. You can turn this on or off in Settings > Advanced.
+
 **How do I remove my data?**
 In the app, open Settings and tap Sign out next to YNAB, clear the Up token,
 and tap Clear pushed log. Deleting the app removes everything it stored. You

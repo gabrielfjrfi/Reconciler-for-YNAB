@@ -47,6 +47,7 @@ TransactionKit/ (Swift package)
   TransactionKit      pure Swift, no UIKit, no networking, no I/O
     Money             integer cents
     Models, Reconciliation   the six passes from SPEC.md, split scoring
+    SaverInterest            matches interest per Saver (SPEC.md §12)
     YNABPayloadBuilder       create-transaction requests
   Networking          URLSession, behind protocols so tests can fake it
     UpClient          pagination, de-dup by id
@@ -62,6 +63,7 @@ YNAB Reconciler/ (app, SwiftUI)
   RowDetailView, SplitPickerView   one row; the ranked shortlist
   SaverLinks, SaverLinksView       which YNAB account holds each Up Saver
   CoveredPurchases    pairs a purchase with the "Cover from" transfer that paid for it
+  SaverInterestRows, SaverInterestView   interest to enter; each Saver's category
   SaverBalances       each Saver's balance in Up beside its YNAB account
   ReviewSheet         confirm before sending (Face ID / passcode)
   SetupView           guided setup: Up token, YNAB sign-in, plan and accounts
@@ -110,6 +112,19 @@ open, on budget and not the one being reconciled.
 "Shared account" is one setting, off by default. The app asks about it once per
 Up account when Up's `ownershipType` disagrees with it.
 
+**Saver interest** is a setting (`saverInterest`; missing: not asked yet), off
+until the person agrees on the main screen, because it reads YNAB accounts the
+app didn't read before. When it is on, a refresh reads the transactions of each
+linked Saver in Up's list, and then only the YNAB accounts of the Savers that
+were paid interest. `SaverInterest` matches the two; the six passes never see
+interest, and it never counts towards the everyday account's difference. If any
+of these reads fails, the refresh still succeeds without interest, and the main
+screen says it wasn't checked.
+
+All interest still to enter is one row with one tick, never partly ticked. It
+can be ticked once every payment has a category. Interest entered with a slightly
+different amount shows under **These amounts don't match**.
+
 ## Suggested categories
 
 `CategoryHabits` is built from the last 12 months of the reconciled YNAB account.
@@ -125,6 +140,12 @@ When purchases with different categories fit a transfer equally well, it teaches
 nothing. With nothing learned, the one category named like the Saver counts. A
 Saver with one category goes before the payee; with several, the payee's usual
 category goes first, and the Saver's latest is only suggested for a new payee.
+
+For Saver interest the order is: the category of the latest entry for interest in
+the Saver's YNAB account; that of an entry matched to its interest; the only
+category the Saver covers; the one category named like the Saver. When two Savers
+share a YNAB account, only the name counts. Ready to Assign is never suggested
+but can be chosen.
 
 ## The picker on a phone
 
@@ -184,6 +205,10 @@ is `clearSaverSide` in the settings (missing: not asked yet) and can be changed
 in Advanced. When it is no, the review says that the Saver side will stay
 uncleared.
 
+**Saver interest** goes in the same request as the other entries, after them,
+each payment in its Saver's own YNAB account. In the review it counts under the
+Savers, never under the everyday account.
+
 ### Duplicate protection
 
 Since `import_id` is omitted (see API.md), YNAB doesn't prevent duplicates.
@@ -198,14 +223,17 @@ got lost. After Face ID, the app reads the YNAB account again, reconciles the Up
 transactions in memory against it and rebuilds the request. If it equals the
 reviewed one, it is sent. Otherwise nothing is sent: the review is replaced by
 one without the rows that are already there, and the person confirms again. The
-app sends exactly what was shown, or nothing. Two people sending within the
+app sends exactly what was shown, or nothing. With interest in the review, or in
+the unresolved send below, the Savers' YNAB accounts are read and matched again
+too; if one can't be read, nothing is sent. Two people sending within the
 same second or two can still create a duplicate.
 
 After a timeout, a lost connection, a 5xx or an unreadable answer, the app reads
 YNAB again to find out what happened. Matching can't tell whether an entry is
 the one just sent or an equal one, so it compares with the ids YNAB held at the
 check before the first attempt: an entry sent has **arrived** when YNAB holds a
-new one with the same date, amount and category (or transfer account). What
+new one, in the account it was sent to, with the same date, amount and category
+(or transfer account). What
 arrived is logged as sent straight away, before the results are shown. If
 everything arrived, it counts as sent. If some did, the review stays without
 those rows. If nothing did, or YNAB can't be read, the app says so, logs nothing,

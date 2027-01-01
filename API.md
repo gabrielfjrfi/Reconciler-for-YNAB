@@ -156,6 +156,20 @@ looked up by that exact name among the internal categories and kept apart: the
 app offers it only for money coming in. Deleted categories appear only in
 delta requests.
 
+### What each category has left
+
+```
+GET /plans/{planId}/months/2026-09-01
+```
+
+The month is always given as its 1st. Returns `data.month.categories[]` with
+`id`, `balance` (milliunits, negative when overspent) and `deleted`; drop the
+deleted ones. The app asks for the month of today's date on the phone.
+
+`GET /categories` has a `balance` too, but for the current month **in UTC**: on
+the 1st it is still last month's until late morning in Melbourne. So the app
+doesn't use that one.
+
 ### Payees, for the type-ahead
 
 ```

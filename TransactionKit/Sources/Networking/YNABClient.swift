@@ -5,6 +5,8 @@ public protocol YNABClientProtocol: Sendable {
     func fetchBalanceCents(planID: String, accountID: String) async throws -> Int
     func fetchTransactions(planID: String, accountID: String, since: LocalDate) async throws -> [YNABTransaction]
     func fetchCategories(planID: String) async throws -> YNABCategoryList
+    /// What each category has left in a month, in cents, by category id.
+    func fetchCategoryBalances(planID: String, month: LocalDate) async throws -> [String: Int]
     func fetchPayees(planID: String) async throws -> [String]
     func createTransactions(planID: String, request: YNABCreateRequest) async throws -> YNABCreateResult
     func markCleared(planID: String, transactionIDs: [String]) async throws
@@ -194,6 +196,21 @@ public struct YNABClient: YNABClientProtocol, Sendable {
             }
             .map { YNABCategory(id: $0.category.id, name: "Ready to Assign") }
         return YNABCategoryList(groups: groups, readyToAssign: readyToAssign)
+    }
+
+    /// Asks for the month by name, because the balances in `fetchCategories`' answer are those of
+    /// the current month in UTC. `month` is any day of it. Not cached.
+    public func fetchCategoryBalances(planID: String, month: LocalDate) async throws -> [String: Int] {
+        let firstDay = try LocalDate(year: month.year, month: month.month, day: 1)
+        let data = try await fetchWithPlanFallback(planID: planID, suffix: "months/\(firstDay)")
+        let response: MonthResponse = try decode(data)
+        return response.data.month.categories.reduce(into: [:]) { balances, category in
+            guard !category.deleted else { return }
+            balances[category.id] = Money.fromYNAB(
+                milliunits: category.balance,
+                transactionID: "category:\(category.id)"
+            ).money.cents
+        }
     }
 
     public func fetchPayees(planID: String) async throws -> [String] {
@@ -513,6 +530,24 @@ private struct CategoryResponse: Decodable {
             case id, name, hidden, deleted
             case internalFlag = "internal"
         }
+    }
+}
+
+private struct MonthResponse: Decodable {
+    let data: DataContainer
+
+    struct DataContainer: Decodable {
+        let month: Month
+    }
+
+    struct Month: Decodable {
+        let categories: [Category]
+    }
+
+    struct Category: Decodable {
+        let id: String
+        let balance: Int
+        let deleted: Bool
     }
 }
 

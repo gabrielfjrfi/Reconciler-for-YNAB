@@ -31,6 +31,7 @@ their own Up token and signing in to their own YNAB.
 - Review and send to YNAB, with duplicate protection.
 - Sign in with YNAB and stay signed in; guided setup without typing IDs.
 - Enter the interest Up pays into Savers in their own YNAB accounts.
+- Show what each category has left to spend, when choosing it and after sending.
 - "Try with sample data" for anyone without accounts, including App Review.
 
 ## Non-goals

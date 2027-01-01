@@ -6,6 +6,7 @@ struct ReviewSheet: View {
     /// The review the sheet was opened with, still shown while it closes after a send.
     private let opened: SendReview
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sheetHeight: CGFloat = 0
     @State private var movementsHeight: CGFloat = 0
 
@@ -27,6 +28,19 @@ struct ReviewSheet: View {
     }
 
     var body: some View {
+        ZStack {
+            if let result = model.sendResult {
+                SendResultView(result: result) { dismiss() }
+                    .transition(.opacity)
+            } else {
+                reviewBeforeSending
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .default, value: model.sendResult)
+    }
+
+    private var reviewBeforeSending: some View {
         NavigationStack {
             List {
                 Group {

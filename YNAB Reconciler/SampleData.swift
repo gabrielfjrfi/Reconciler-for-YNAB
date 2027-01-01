@@ -83,6 +83,16 @@ extension ReconcileViewModel {
             )
         ]
 
+        // Made up, like everything here: one is used up and one is overspent.
+        var balances = [
+            "sample-groceries": 21_460,
+            "sample-eating-out": 4_850,
+            "sample-transport": 0,
+            "sample-bills": 38_000,
+            "sample-fun": -1_275
+        ]
+        if let everydayCategory { balances[everydayCategory.id] = 9_500 }
+
         let earliest = (up.map(\.date) + ynab.map(\.date)).min()
         if let earliest,
            let monthStart = Calendar.current.date(from: DateComponents(year: earliest.year, month: earliest.month, day: 1)) {
@@ -93,7 +103,8 @@ extension ReconcileViewModel {
             ynab: ynab,
             categories: categories,
             payees: Self.payeeNames(in: ynab),
-            partnerHandles: Self.samplePartnerHandle
+            partnerHandles: Self.samplePartnerHandle,
+            categoryBalances: balances
         )
     }
 

@@ -321,6 +321,7 @@ struct YNABSignInTests {
             throw NotUsed()
         }
         func fetchCategories(planID: String) async throws -> YNABCategoryList { throw NotUsed() }
+        func fetchCategoryBalances(planID: String, month: LocalDate) async throws -> [String: Int] { throw NotUsed() }
         func fetchPayees(planID: String) async throws -> [String] { throw NotUsed() }
         func createTransactions(planID: String, request: YNABCreateRequest) async throws -> YNABCreateResult {
             throw NotUsed()
@@ -844,7 +845,9 @@ struct YNABSignInTests {
 
         await model.confirmSend()
 
-        #expect(transport.ynabTokens == ["old-access"])
+        // The entries and, unless they failed first, what the categories have left: once each.
+        #expect((1...2).contains(transport.ynabTokens.count))
+        #expect(transport.ynabTokens.allSatisfy { $0 == "old-access" })
         #expect(relay.refreshCalls.isEmpty)
         #expect(model.sendResultMessage == "YNAB sign-in needed renewing. Nothing was sent. Try again.")
         #expect(model.pushedLog.isEmpty)
@@ -988,6 +991,7 @@ struct GuidedSetupTests {
             throw NotUsed()
         }
         func fetchCategories(planID: String) async throws -> YNABCategoryList { throw NotUsed() }
+        func fetchCategoryBalances(planID: String, month: LocalDate) async throws -> [String: Int] { throw NotUsed() }
         func fetchPayees(planID: String) async throws -> [String] { throw NotUsed() }
         func createTransactions(planID: String, request: YNABCreateRequest) async throws -> YNABCreateResult {
             throw NotUsed()

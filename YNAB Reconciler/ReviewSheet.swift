@@ -92,7 +92,7 @@ struct ReviewSheet: View {
             .navigationTitle(model.settings.dryRun ? "Review dry run" : "Review send")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") {
+                    Button("Close", systemImage: "xmark") {
                         dismiss()
                     }
                     .foregroundStyle(.white)

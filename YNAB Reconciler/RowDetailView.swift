@@ -279,7 +279,7 @@ struct CategoryPickerView: View {
             categoryList
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Close") { dismiss() }
+                        Button("Close", systemImage: "xmark") { dismiss() }
                             .foregroundStyle(.white)
                     }
                     // The standard subtitle is tinted, which is hard to read on the gradient.

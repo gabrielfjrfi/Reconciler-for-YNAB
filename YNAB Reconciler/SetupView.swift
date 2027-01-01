@@ -85,7 +85,7 @@ struct SetupView: View {
                 }
                 if let onClose {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Close", action: onClose)
+                        Button("Close", systemImage: "xmark", action: onClose)
                     }
                 }
             }

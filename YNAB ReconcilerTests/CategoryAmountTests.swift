@@ -4,7 +4,7 @@ import Testing
 import TransactionKit
 @testable import YNAB_Reconciler
 
-/// What each category has left: read at a refresh and around a send, and shown after it (plan 035).
+/// What each category has left: read at a refresh and around a send, and shown after it (plans 035 and 036).
 @MainActor
 struct CategoryAmountTests {
     /// Plays Up and YNAB. A category's amount follows what is sent, as in YNAB.
@@ -12,6 +12,9 @@ struct CategoryAmountTests {
         struct State {
             /// In cents, before anything is sent.
             var opening = ["groceries": 35_000, "eating": 6_250]
+            /// The categories whose target needs money, before and after a create.
+            var underfunded: Set<String> = []
+            var underfundedAfterSending: Set<String> = []
             var monthLog: [String] = []
             /// The status of each read of the month, by its position from 1.
             var monthStatus: @Sendable (Int) -> Int = { _ in 200 }
@@ -78,9 +81,10 @@ struct CategoryAmountTests {
                         _state.staleMonthReads -= 1
                         isStale = true
                     }
+                    let underfunded = _state.posts.isEmpty ? _state.underfunded : _state.underfundedAfterSending
                     let items = _state.opening.map { id, cents in
                         let spent = isStale ? 0 : _state.saved.filter { $0.categoryID == id }.reduce(0) { $0 + $1.amount }
-                        return #"{"id":"\#(id)","balance":\#(cents * 10 + spent),"deleted":false}"#
+                        return #"{"id":"\#(id)","balance":\#(cents * 10 + spent),"goal_under_funded":\#(underfunded.contains(id) ? 15_000 : 0),"goal_snoozed_at":null,"deleted":false}"#
                     }
                     return answer(status, #"{"data":{"month":{"categories":[\#(items.joined(separator: ","))]}}}"#)
                 }
@@ -167,7 +171,10 @@ struct CategoryAmountTests {
         let model = makeModel(banks)
         await model.refresh()
         #expect(banks.state.monthLog == [Self.thisMonth])
-        #expect(model.categoryBalances == ["groceries": 35_000, "eating": 6_250])
+        #expect(model.categoryBalances == [
+            "groceries": YNABCategoryBalance(cents: 35_000, isUnderfunded: false),
+            "eating": YNABCategoryBalance(cents: 6_250, isUnderfunded: false)
+        ])
     }
 
     @Test func aFailedReadKeepsTheRefreshWithoutAMessage() async {
@@ -205,10 +212,10 @@ struct CategoryAmountTests {
         let result = try #require(model.sendResult)
         #expect(result.title == "1 sent")
         #expect(result.categories == [
-            CategoryChange(id: "groceries", name: "Groceries", cents: 21_580, previousCents: 30_000)
+            CategoryChange(id: "groceries", name: "Groceries", balance: YNABCategoryBalance(cents: 21_580, isUnderfunded: false), previousCents: 30_000)
         ])
         #expect(banks.state.monthLog == Array(repeating: Self.thisMonth, count: 3))
-        #expect(model.categoryBalances["groceries"] == 21_580)
+        #expect(model.categoryBalances["groceries"]?.cents == 21_580)
         #expect(model.sendResultMessage == nil)
     }
 
@@ -222,7 +229,7 @@ struct CategoryAmountTests {
         #expect(banks.state.posts.count == 1)
         #expect(banks.state.monthLog.count == 3)
         #expect(model.sendResult?.categories.first?.previousCents == 35_000)
-        #expect(model.sendResult?.categories.first?.cents == 21_580)
+        #expect(model.sendResult?.categories.first?.balance.cents == 21_580)
         #expect(model.pushedLog.keys.sorted() == ["shop"])
     }
 
@@ -253,7 +260,7 @@ struct CategoryAmountTests {
         let result = try #require(model.sendResult)
         #expect(result.title == "5 sent")
         #expect(result.categories.map(\.name) == ["Groceries", "Eating out"])
-        #expect(result.categories.map(\.cents) == [35_000 - 9_420, 5_750])
+        #expect(result.categories.map(\.balance.cents) == [35_000 - 9_420, 5_750])
     }
 
     @Test(arguments: [["move": nil], ["salary": "rta"], ["move": nil, "salary": "rta"]] as [[String: String?]])
@@ -277,7 +284,7 @@ struct CategoryAmountTests {
         let model = try await reviewing(banks)
         await model.confirmSend()
         #expect(banks.state.posts.count == 1)
-        #expect(model.sendResult?.categories.map(\.cents) == [26_580])
+        #expect(model.sendResult?.categories.map(\.balance.cents) == [26_580])
         #expect(model.sendResult?.categories.map(\.previousCents) == [35_000])
         #expect(model.pushedLog.keys.sorted() == ["shop"])
     }
@@ -323,7 +330,19 @@ struct CategoryAmountTests {
         // The refresh, the check, and two after the send.
         #expect(banks.state.monthLog.count == 4)
         #expect(banks.state.pauses == 1)
-        #expect(model.sendResult?.categories.map(\.cents) == [staleReads == 1 ? 26_580 : 35_000])
+        #expect(model.sendResult?.categories.map(\.balance.cents) == [staleReads == 1 ? 26_580 : 35_000])
+    }
+
+    @Test func anotherTargetDoesntCountAsAnotherAmount() async throws {
+        defer { cleanUp() }
+        let banks = FakeBanks()
+        banks.state.staleMonthReads = 1
+        banks.state.underfundedAfterSending = ["groceries"]
+        let model = try await reviewing(banks)
+        await model.confirmSend()
+        #expect(banks.state.monthLog.count == 4)
+        #expect(banks.state.pauses == 1)
+        #expect(model.sendResult?.categories.map(\.balance) == [YNABCategoryBalance(cents: 26_580, isUnderfunded: true)])
     }
 
     // MARK: The card
@@ -368,7 +387,9 @@ struct CategoryAmountTests {
 
     @Test func theBarIsWhatIsLeftOfWhatThereWas() {
         func share(_ cents: Int, _ previous: Int?) -> Double? {
-            CategoryChange(id: "a", name: "A", cents: cents, previousCents: previous).remainingShare
+            CategoryChange(
+                id: "a", name: "A", balance: YNABCategoryBalance(cents: cents, isUnderfunded: false), previousCents: previous
+            ).remainingShare
         }
         #expect(share(7_500, 10_000) == 0.75)
         #expect(share(10_000, 10_000) == 1)
@@ -381,27 +402,48 @@ struct CategoryAmountTests {
     }
 
     @Test func theLinesSayWhatIsLeftAndWhatItWas() {
-        func change(_ cents: Int, _ previous: Int?) -> CategoryChange {
-            CategoryChange(id: "a", name: "Fuel", cents: cents, previousCents: previous)
+        func change(_ cents: Int, _ previous: Int?, isUnderfunded: Bool = false) -> CategoryChange {
+            CategoryChange(
+                id: "a", name: "Fuel", balance: YNABCategoryBalance(cents: cents, isUnderfunded: isUnderfunded), previousCents: previous
+            )
         }
         #expect(change(26_580, 35_000).spokenText == "Fuel, $265.80 left to spend, was $350.00")
         #expect(change(-1_200, 4_500).spokenText == "Fuel, overspent by $12.00, was $45.00")
         #expect(change(4_500, 4_500).spokenText == "Fuel, $45.00 left to spend")
-        #expect(change(26_580, 35_000).previousText == "was $350.00")
-        #expect(change(4_500, 4_500).previousText == nil)
-        #expect(change(4_500, nil).previousText == nil)
+        #expect(change(4_500, nil).spokenText == "Fuel, $45.00 left to spend")
+        #expect(change(1_000, -500).spokenText == "Fuel, $10.00 left to spend, was overspent by $5.00")
+        #expect(change(2_000, 4_500, isUnderfunded: true).spokenText == "Fuel, $20.00 left to spend, underfunded, was $45.00")
+        #expect(change(-1_200, 4_500, isUnderfunded: true).spokenText == "Fuel, overspent by $12.00, was $45.00")
+    }
+
+    // MARK: The chip
+
+    @Test(arguments: [
+        (-1, false, CategoryAmountState.overspent, "overspent by $0.01"),
+        (-1_840, true, .overspent, "overspent by $18.40"),
+        (4_500, true, .underfunded, "$45.00 left to spend, underfunded"),
+        (0, true, .underfunded, "$0.00 left to spend, underfunded"),
+        (0, false, .empty, "$0.00 left to spend"),
+        (1, false, .funded, "$0.01 left to spend")
+    ])
+    func theChipSaysWhatTheAmountMeans(cents: Int, isUnderfunded: Bool, state: CategoryAmountState, spoken: String) {
+        let balance = YNABCategoryBalance(cents: cents, isUnderfunded: isUnderfunded)
+        #expect(balance.state == state)
+        #expect(balance.spokenText == spoken)
     }
 
     // MARK: Made-up data
 
-    @Test func theFixtureAndSampleModeHaveAZeroAndANegativeAmount() {
+    @Test func theFixtureAndSampleModeHaveEveryState() {
         for model in [ReconcileViewModel.sharedAccountLaunch(linked: true), .sharedAccountLaunch(linked: true, saverInterest: .rows), .sampleMode()] {
             let shown = model.categories.flatMap(\.categories).compactMap { model.categoryBalances[$0.id] }
             #expect(shown.count == model.categories.flatMap(\.categories).count)
-            #expect(shown.contains(0))
-            #expect(shown.contains { $0 < 0 })
+            #expect(Set(shown.map(\.state)) == Set(CategoryAmountState.allCases))
         }
-        #expect(ReconcileViewModel.sharedAccountLaunch(linked: true).categoryBalances["fake-groceries"] == 35_000)
+        #expect(ReconcileViewModel.sharedAccountLaunch(linked: true).categoryBalances["fake-groceries"]
+            == YNABCategoryBalance(cents: 35_000, isUnderfunded: false))
+        #expect(ReconcileViewModel.sharedAccountLaunch(linked: true).categoryBalances["fake-transport"]
+            == YNABCategoryBalance(cents: 4_500, isUnderfunded: true))
         #expect(ReconcileViewModel.sharedAccountLaunch(linked: true, categoryAmountsFail: true).categoryBalances.isEmpty)
     }
 }

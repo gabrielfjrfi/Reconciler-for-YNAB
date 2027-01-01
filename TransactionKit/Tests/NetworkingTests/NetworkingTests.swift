@@ -622,8 +622,28 @@ struct NetworkingTests {
 
         let balances = try await client.fetchCategoryBalances(planID: "plan-id", month: LocalDate(isoDate: "2026-09-30"))
 
-        #expect(balances == ["groceries": 35_000, "gifts": -1_840, "clothing": 0])
+        #expect(balances.mapValues(\.cents) == ["groceries": 35_000, "gifts": -1_840, "clothing": 0])
         #expect(FakeURLProtocol.requests().map { $0.url?.path } == ["/v1/plans/plan-id/months/2026-09-01"])
+    }
+
+    @Test("A category is underfunded when its target needs money and isn't snoozed", arguments: [
+        (#","goal_under_funded":15000,"goal_snoozed_at":null"#, true),
+        (#","goal_under_funded":15000"#, true),
+        (#","goal_under_funded":0,"goal_snoozed_at":null"#, false),
+        (#","goal_under_funded":null,"goal_snoozed_at":null"#, false),
+        ("", false),
+        (#","goal_under_funded":15000,"goal_snoozed_at":"2026-09-02T10:11:12Z""#, false),
+        (#","goal_under_funded":15000,"goal_snoozed_at":"any other format""#, false),
+        (#","goal_under_funded":15000,"goal_snoozed_at":1788300000"#, false)
+    ])
+    func categoryUnderfunded(fields: String, isUnderfunded: Bool) async throws {
+        let response = Data(#"{"data":{"month":{"categories":[{"id":"a","balance":45000,"deleted":false\#(fields)}]}}}"#.utf8)
+        FakeURLProtocol.configure { _, _ in .init(status: 200, data: response) }
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+
+        let balances = try await client.fetchCategoryBalances(planID: "plan-id", month: LocalDate(isoDate: "2026-09-30"))
+
+        #expect(balances == ["a": YNABCategoryBalance(cents: 4_500, isUnderfunded: isUnderfunded)])
     }
 
     @Test("Category balances fall back to budgets on 404")
@@ -638,7 +658,7 @@ struct NetworkingTests {
 
         let balances = try await client.fetchCategoryBalances(planID: "plan-id", month: LocalDate(isoDate: "2026-12-01"))
 
-        #expect(balances == ["a": 1])
+        #expect(balances == ["a": YNABCategoryBalance(cents: 1, isUnderfunded: false)])
         #expect(FakeURLProtocol.requests().map { $0.url?.path } == [
             "/v1/plans/plan-id/months/2026-12-01",
             "/v1/budgets/plan-id/months/2026-12-01"

@@ -23,7 +23,8 @@ transactions against the user's YNAB account. It is used for no other purpose.
   the user's Up accounts and transactions. The app does not create, modify or
   delete any data in Up.
 - **YNAB.** Following sign-in with YNAB, the app reads the user's plans,
-  accounts, categories (including the amount available in each), payees and the
+  accounts, categories (including the amount available in each and whether its
+  target is funded), payees and the
   transactions of the account selected by the user. Where the user has consented within the app to the entry of interest
   paid on savings accounts, the app also reads the transactions of those YNAB
   accounts that the user has linked to an Up savings account into which interest

@@ -5,8 +5,8 @@ public protocol YNABClientProtocol: Sendable {
     func fetchBalanceCents(planID: String, accountID: String) async throws -> Int
     func fetchTransactions(planID: String, accountID: String, since: LocalDate) async throws -> [YNABTransaction]
     func fetchCategories(planID: String) async throws -> YNABCategoryList
-    /// What each category has left in a month, in cents, by category id.
-    func fetchCategoryBalances(planID: String, month: LocalDate) async throws -> [String: Int]
+    /// What each category has left in a month, by category id.
+    func fetchCategoryBalances(planID: String, month: LocalDate) async throws -> [String: YNABCategoryBalance]
     func fetchPayees(planID: String) async throws -> [String]
     func createTransactions(planID: String, request: YNABCreateRequest) async throws -> YNABCreateResult
     func markCleared(planID: String, transactionIDs: [String]) async throws
@@ -80,6 +80,18 @@ public struct YNABAccountSummary: Equatable, Sendable {
         self.balanceCents = balanceCents
         self.onBudget = onBudget
         self.transferPayeeID = transferPayeeID
+    }
+}
+
+/// What a category has left in a month.
+public struct YNABCategoryBalance: Equatable, Sendable {
+    public let cents: Int
+    /// YNAB still wants money in it this month to meet its target, and the target isn't snoozed.
+    public let isUnderfunded: Bool
+
+    public init(cents: Int, isUnderfunded: Bool) {
+        self.cents = cents
+        self.isUnderfunded = isUnderfunded
     }
 }
 
@@ -200,16 +212,19 @@ public struct YNABClient: YNABClientProtocol, Sendable {
 
     /// Asks for the month by name, because the balances in `fetchCategories`' answer are those of
     /// the current month in UTC. `month` is any day of it. Not cached.
-    public func fetchCategoryBalances(planID: String, month: LocalDate) async throws -> [String: Int] {
+    public func fetchCategoryBalances(planID: String, month: LocalDate) async throws -> [String: YNABCategoryBalance] {
         let firstDay = try LocalDate(year: month.year, month: month.month, day: 1)
         let data = try await fetchWithPlanFallback(planID: planID, suffix: "months/\(firstDay)")
         let response: MonthResponse = try decode(data)
         return response.data.month.categories.reduce(into: [:]) { balances, category in
             guard !category.deleted else { return }
-            balances[category.id] = Money.fromYNAB(
-                milliunits: category.balance,
-                transactionID: "category:\(category.id)"
-            ).money.cents
+            balances[category.id] = YNABCategoryBalance(
+                cents: Money.fromYNAB(
+                    milliunits: category.balance,
+                    transactionID: "category:\(category.id)"
+                ).money.cents,
+                isUnderfunded: category.goalUnderFunded > 0 && !category.isGoalSnoozed
+            )
         }
     }
 
@@ -548,6 +563,25 @@ private struct MonthResponse: Decodable {
         let id: String
         let balance: Int
         let deleted: Bool
+        /// In milliunits. Zero without a target.
+        let goalUnderFunded: Int
+        let isGoalSnoozed: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case id, balance, deleted
+            case goalUnderFunded = "goal_under_funded"
+            case goalSnoozedAt = "goal_snoozed_at"
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            balance = try container.decode(Int.self, forKey: .balance)
+            deleted = try container.decode(Bool.self, forKey: .deleted)
+            goalUnderFunded = try container.decodeIfPresent(Int.self, forKey: .goalUnderFunded) ?? 0
+            // Only whether there is a date: its format must not matter.
+            isGoalSnoozed = try container.contains(.goalSnoozedAt) && !container.decodeNil(forKey: .goalSnoozedAt)
+        }
     }
 }
 

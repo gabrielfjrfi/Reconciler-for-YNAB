@@ -596,7 +596,7 @@ final class ReconcileViewModel {
         let history: [YNABTransaction]
         let categories: YNABCategoryList
         /// Empty when they couldn't be read.
-        let categoryBalances: [String: Int]
+        let categoryBalances: [String: YNABCategoryBalance]
         let payees: [String]
         let upAccounts: [UpAccountSummary]
         let ynabAccounts: [YNABAccountSummary]
@@ -679,9 +679,9 @@ final class ReconcileViewModel {
     var categories: [YNABCategoryGroup] = []
     /// YNAB's "Ready to Assign", offered only for money coming in.
     private(set) var readyToAssign: YNABCategory?
-    /// What YNAB says each category has left this month, in cents, by category id. Empty when it
+    /// What YNAB says each category has left this month, by category id. Empty when it
     /// couldn't be read. In memory only.
-    private(set) var categoryBalances: [String: Int] = [:]
+    private(set) var categoryBalances: [String: YNABCategoryBalance] = [:]
     var payees: [String] = []
     var settings: ReconcileSettings
     var upToken = ""
@@ -2297,7 +2297,7 @@ final class ReconcileViewModel {
         let ynabIDsBefore: Set<String>
         let late: UnresolvedSend.Arrivals
         let month = LocalDate.today
-        let balancesBefore: [String: Int]
+        let balancesBefore: [String: YNABCategoryBalance]
         do {
             let planID = review.planID
             let transport = self.transport
@@ -2611,12 +2611,12 @@ final class ReconcileViewModel {
         month: LocalDate,
         token: String,
         transport: any HTTPTransport
-    ) async -> [String: Int]? {
+    ) async -> [String: YNABCategoryBalance]? {
         let client = YNABClient(
             token: token,
             httpClient: RetryingHTTPClient(transport: transport, maximumAttempts: 1)
         )
-        return await withTaskGroup(of: [String: Int]?.self) { group in
+        return await withTaskGroup(of: [String: YNABCategoryBalance]?.self) { group in
             group.addTask { try? await client.fetchCategoryBalances(planID: planID, month: month) }
             group.addTask {
                 try? await Task.sleep(for: .seconds(5))
@@ -2631,7 +2631,7 @@ final class ReconcileViewModel {
     /// there is nothing to show: no categories, or their amounts can't be read.
     private func readSendResult(
         of review: SendReview,
-        since before: [String: Int],
+        since before: [String: YNABCategoryBalance],
         month: LocalDate,
         token: String
     ) async -> SendResult? {
@@ -2642,7 +2642,7 @@ final class ReconcileViewModel {
               ) else { return nil }
         // YNAB can take a moment to count what it has just saved.
         let moving = used.filter { $0.cents != 0 }
-        if !moving.isEmpty, moving.allSatisfy({ before[$0.id] != nil && after[$0.id] == before[$0.id] }) {
+        if !moving.isEmpty, moving.allSatisfy({ before[$0.id] != nil && after[$0.id]?.cents == before[$0.id]?.cents }) {
             await pause(.seconds(3))
             after = await Self.readCategoryBalances(
                 planID: review.planID, month: month, token: token, transport: transport
@@ -2654,8 +2654,8 @@ final class ReconcileViewModel {
                 CategoryChange(
                     id: category.id,
                     name: categoryName(for: category.id),
-                    cents: $0,
-                    previousCents: before[category.id]
+                    balance: $0,
+                    previousCents: before[category.id]?.cents
                 )
             }
         }
@@ -2831,7 +2831,7 @@ final class ReconcileViewModel {
         ynabAccounts: [YNABAccountSummary] = [],
         history: [YNABTransaction]? = nil,
         interest: SaverInterestReading = SaverInterestReading(),
-        categoryBalances: [String: Int] = [:]
+        categoryBalances: [String: YNABCategoryBalance] = [:]
     ) {
         upTransactions = up
         ynabTransactions = ynab

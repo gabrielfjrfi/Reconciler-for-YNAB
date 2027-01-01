@@ -376,9 +376,9 @@ struct CategoryPickerView: View {
     }
 
     /// What YNAB says the category has left. Nil for Ready to Assign, or when it isn't known.
-    private func leftToSpend(in category: YNABCategory) -> Money? {
+    private func leftToSpend(in category: YNABCategory) -> YNABCategoryBalance? {
         guard category.id != model.readyToAssign?.id else { return nil }
-        return model.categoryBalances[category.id].map(Money.init(cents:))
+        return model.categoryBalances[category.id]
     }
 
     private func categoryButton(_ category: YNABCategory, isSuggestion: Bool = false) -> some View {
@@ -401,10 +401,7 @@ struct CategoryPickerView: View {
                     }
                     if !isLargeText { Spacer(minLength: 0) }
                     if let left {
-                        Text(verbatim: left.dollars)
-                            .monospacedDigit()
-                            .foregroundStyle(left.leftToSpendStyle)
-                            .fixedSize(horizontal: !isLargeText, vertical: true)
+                        AmountChip(balance: left)
                     }
                 }
                 if isLargeText { Spacer(minLength: 0) }
@@ -417,7 +414,7 @@ struct CategoryPickerView: View {
         .foregroundStyle(.primary)
         .accessibilityLabel(
             (isSuggestion ? "Suggested category: " : "")
-                + [category.name, left?.spokenLeftToSpend].compactMap { $0 }.joined(separator: ", ")
+                + [category.name, left?.spokenText].compactMap { $0 }.joined(separator: ", ")
         )
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }

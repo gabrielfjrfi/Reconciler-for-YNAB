@@ -321,7 +321,7 @@ struct YNABSignInTests {
             throw NotUsed()
         }
         func fetchCategories(planID: String) async throws -> YNABCategoryList { throw NotUsed() }
-        func fetchCategoryBalances(planID: String, month: LocalDate) async throws -> [String: Int] { throw NotUsed() }
+        func fetchCategoryBalances(planID: String, month: LocalDate) async throws -> [String: YNABCategoryBalance] { throw NotUsed() }
         func fetchPayees(planID: String) async throws -> [String] { throw NotUsed() }
         func createTransactions(planID: String, request: YNABCreateRequest) async throws -> YNABCreateResult {
             throw NotUsed()
@@ -991,7 +991,7 @@ struct GuidedSetupTests {
             throw NotUsed()
         }
         func fetchCategories(planID: String) async throws -> YNABCategoryList { throw NotUsed() }
-        func fetchCategoryBalances(planID: String, month: LocalDate) async throws -> [String: Int] { throw NotUsed() }
+        func fetchCategoryBalances(planID: String, month: LocalDate) async throws -> [String: YNABCategoryBalance] { throw NotUsed() }
         func fetchPayees(planID: String) async throws -> [String] { throw NotUsed() }
         func createTransactions(planID: String, request: YNABCreateRequest) async throws -> YNABCreateResult {
             throw NotUsed()

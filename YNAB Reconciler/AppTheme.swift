@@ -7,6 +7,16 @@ enum AppTheme {
     /// A lighter accent that stays readable as small text: suggested categories.
     static let suggestion = Color(red: 169 / 255, green: 175 / 255, blue: 255 / 255)
     static let standout = Color(red: 255 / 255, green: 126 / 255, blue: 45 / 255)
+
+    // What a category has left, in YNAB's own colours (its dark theme).
+    static let overspent = Color(red: 0xBF / 255, green: 0x2E / 255, blue: 0x3B / 255)
+    static let overspentText = Color(red: 1, green: 1, blue: 1)
+    static let underfunded = Color(red: 0xF6 / 255, green: 0xC9 / 255, blue: 0x1D / 255)
+    static let underfundedText = Color(red: 0x36 / 255, green: 0x2C / 255, blue: 0x05 / 255)
+    static let empty = Color(red: 0x3C / 255, green: 0x3E / 255, blue: 0x53 / 255)
+    static let emptyText = Color(red: 0x9B / 255, green: 0x9C / 255, blue: 0xAA / 255)
+    static let funded = Color(red: 0x77 / 255, green: 0xBA / 255, blue: 0x21 / 255)
+    static let fundedText = Color(red: 0x1D / 255, green: 0x30 / 255, blue: 0x0D / 255)
 }
 
 struct AppGradientBackground: View {

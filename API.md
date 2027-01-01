@@ -163,8 +163,25 @@ GET /plans/{planId}/months/2026-09-01
 ```
 
 The month is always given as its 1st. Returns `data.month.categories[]` with
-`id`, `balance` (milliunits, negative when overspent) and `deleted`; drop the
-deleted ones. The app asks for the month of today's date on the phone.
+`id`, `balance` (milliunits, negative when overspent), `deleted`,
+`goal_under_funded` and `goal_snoozed_at`; drop the deleted ones. The app asks for
+the month of today's date on the phone.
+
+`goal_under_funded` (milliunits) is what the category's target still needs this
+month, and `goal_snoozed_at` is set while the target is snoozed. Both can be null or
+missing. A category is **underfunded** when `goal_under_funded` is above zero and
+`goal_snoozed_at` is null. The app only looks at whether there is a snooze date,
+never at its format. It colours the amount as YNAB does, by the first that applies:
+
+| State | When | Colour |
+|---|---|---|
+| overspent | below zero | red |
+| underfunded | the rule above, also at $0.00 | yellow |
+| empty | $0.00 | grey |
+| funded | otherwise | green |
+
+YNAB also shows yellow for credit card overspending and for a scheduled transaction
+that isn't covered. The app doesn't know about those.
 
 `GET /categories` has a `balance` too, but for the current month **in UTC**: on
 the 1st it is still last month's until late morning in Melbourne. So the app

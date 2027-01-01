@@ -1020,7 +1020,7 @@ struct SendCheckTests {
         #expect(sides.count == 2)
         #expect(try ynab.clearedIDs == [sides])
         // After the create, before YNAB is read again.
-        #expect(ynab.methods.prefix(4) == ["GET", "POST", "PATCH", "GET"])
+        #expect(ynab.methods.prefix(5) == ["GET", "GET", "POST", "PATCH", "GET"])
         #expect(model.review == nil)
         #expect(model.statusMessage == nil)
         #expect(model.pushedLog.count == 4)
@@ -1032,7 +1032,7 @@ struct SendCheckTests {
         let log = MethodsLog(ynab: ynab)
         let model = try reviewing(ynab, log: log, clearSaverSide: true)
         await model.confirmSend()
-        #expect(log.methodsWhenSaved == [["GET", "POST"]])
+        #expect(log.methodsWhenSaved == [["GET", "GET", "POST"]])
         #expect(try ynab.clearedIDs.count == 1)
     }
 

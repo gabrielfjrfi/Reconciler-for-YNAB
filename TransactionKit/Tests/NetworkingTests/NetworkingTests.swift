@@ -614,6 +614,37 @@ struct NetworkingTests {
         #expect(FakeURLProtocol.requests().map { $0.url?.path } == ["/v1/plans/plan-id/accounts"])
     }
 
+    @Test("Category balances are read for the 1st of the month, in cents, without deleted ones")
+    func categoryBalances() async throws {
+        let response = Data(#"{"data":{"month":{"month":"2026-09-01","categories":[{"id":"groceries","name":"Groceries","balance":350000,"hidden":false,"deleted":false},{"id":"gifts","name":"Gifts","balance":-18400,"hidden":false,"deleted":false},{"id":"clothing","name":"Clothing","balance":0,"hidden":false,"deleted":false},{"id":"gone","name":"Gone","balance":1000,"hidden":false,"deleted":true}]}}}"#.utf8)
+        FakeURLProtocol.configure { _, _ in .init(status: 200, data: response) }
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+
+        let balances = try await client.fetchCategoryBalances(planID: "plan-id", month: LocalDate(isoDate: "2026-09-30"))
+
+        #expect(balances == ["groceries": 35_000, "gifts": -1_840, "clothing": 0])
+        #expect(FakeURLProtocol.requests().map { $0.url?.path } == ["/v1/plans/plan-id/months/2026-09-01"])
+    }
+
+    @Test("Category balances fall back to budgets on 404")
+    func categoryBalancesFallback() async throws {
+        let response = Data(#"{"data":{"month":{"categories":[{"id":"a","balance":10,"deleted":false}]}}}"#.utf8)
+        FakeURLProtocol.configure { request, _ in
+            request.url?.path.contains("/plans/") == true
+                ? .init(status: 404, data: Data())
+                : .init(status: 200, data: response)
+        }
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+
+        let balances = try await client.fetchCategoryBalances(planID: "plan-id", month: LocalDate(isoDate: "2026-12-01"))
+
+        #expect(balances == ["a": 1])
+        #expect(FakeURLProtocol.requests().map { $0.url?.path } == [
+            "/v1/plans/plan-id/months/2026-12-01",
+            "/v1/budgets/plan-id/months/2026-12-01"
+        ])
+    }
+
     private func testHTTPClient() -> RetryingHTTPClient {
         RetryingHTTPClient(
             transport: URLSessionTransport(session: fakeSession()),

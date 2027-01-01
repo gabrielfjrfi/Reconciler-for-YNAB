@@ -595,6 +595,8 @@ final class ReconcileViewModel {
         /// Older entries of the same account, for category suggestions only.
         let history: [YNABTransaction]
         let categories: YNABCategoryList
+        /// Empty when they couldn't be read.
+        let categoryBalances: [String: Int]
         let payees: [String]
         let upAccounts: [UpAccountSummary]
         let ynabAccounts: [YNABAccountSummary]
@@ -677,6 +679,9 @@ final class ReconcileViewModel {
     var categories: [YNABCategoryGroup] = []
     /// YNAB's "Ready to Assign", offered only for money coming in.
     private(set) var readyToAssign: YNABCategory?
+    /// What YNAB says each category has left this month, in cents, by category id. Empty when it
+    /// couldn't be read. In memory only.
+    private(set) var categoryBalances: [String: Int] = [:]
     var payees: [String] = []
     var settings: ReconcileSettings
     var upToken = ""
@@ -696,6 +701,8 @@ final class ReconcileViewModel {
     private(set) var isCheckingYNAB = false
     /// True while the review asks whether to clear the Saver side of transfers.
     var isAskingAboutSaverSide = false
+    /// What the review shows once everything in it has arrived, until the person closes it.
+    private(set) var sendResult: SendResult?
     /// Goes up each time a send closes the review.
     private(set) var completedSendCount = 0
     var sendResultMessage: String?
@@ -1527,9 +1534,10 @@ final class ReconcileViewModel {
         forgetUnresolvedSendOfAnotherAccount()
     }
 
-    /// Saver links and the YNAB account list belong to one plan.
+    /// Saver links, the YNAB account list and the categories' amounts belong to one plan.
     private func switchSaverLinks(toPlan planID: String) {
         ynabAccounts = []
+        categoryBalances = [:]
         saverLinks = SaverLinksStore(defaults: defaults).load(planID: planID)
     }
 
@@ -1709,6 +1717,7 @@ final class ReconcileViewModel {
         let timeZone = TimeZone.current
         let parameters = reconciliationParameters
         let saverLinks = self.saverLinks
+        let month = LocalDate.today
         let readsInterest = settings.saverInterest == true
         let transport = self.transport
         let progress: @Sendable (RefreshProgress) async -> Void = { [weak self] value in
@@ -1726,6 +1735,7 @@ final class ReconcileViewModel {
                     upAccountID: upAccountID,
                     since: since,
                     historySince: historySince,
+                    month: month,
                     timeZone: timeZone,
                     parameters: parameters,
                     saverLinks: saverLinks,
@@ -1746,6 +1756,7 @@ final class ReconcileViewModel {
                 ynabTransactions = output.ynab
                 categories = output.categories.groups
                 readyToAssign = output.categories.readyToAssign
+                categoryBalances = output.categoryBalances
                 payees = output.payees
                 upAccounts = output.upAccounts
                 ynabAccounts = output.ynabAccounts
@@ -2064,6 +2075,7 @@ final class ReconcileViewModel {
     }
 
     func prepareReview() {
+        dismissSendResult()
         guard let reconciliation else { return }
         if statusMessage == Self.saverSideNotClearedMessage { statusMessage = nil }
         guard balanceWarning == nil else {
@@ -2235,7 +2247,7 @@ final class ReconcileViewModel {
     /// Sends the review. The first time it holds a transfer sent as cleared, it only asks about
     /// the Saver side; the answer calls this again.
     func confirmSend() async {
-        guard let review, !isSending, !review.rows.isEmpty else { return }
+        guard let review, sendResult == nil, !isSending, !review.rows.isEmpty else { return }
         // Sample mode is always a dry run, whatever the toggle says.
         if settings.dryRun || isSampleMode {
             sendResultMessage = "Dry run complete. Nothing was sent or added to the pushed log."
@@ -2284,8 +2296,17 @@ final class ReconcileViewModel {
         let interestAccountIDs = self.interestAccountIDs(for: review)
         let ynabIDsBefore: Set<String>
         let late: UnresolvedSend.Arrivals
+        let month = LocalDate.today
+        let balancesBefore: [String: Int]
         do {
+            let planID = review.planID
+            let transport = self.transport
+            let usesCategories = !usedCategories(in: review).isEmpty
+            async let balances = usesCategories
+                ? await Self.readCategoryBalances(planID: planID, month: month, token: ynabToken, transport: transport)
+                : nil
             let latest = try await readEntries(for: review, interestAccountIDs: interestAccountIDs, with: client)
+            balancesBefore = await balances ?? categoryBalances
             guard let arrivals = logArrivals(
                 in: latest,
                 planID: review.planID,
@@ -2339,12 +2360,19 @@ final class ReconcileViewModel {
                 await pause(.seconds(3))
                 reading = await readYNABAgain(for: review, interestAccountIDs: interestAccountIDs, with: client) ?? first
             }
-            closeReview(installing: reading)
+            let result = await readSendResult(of: review, since: balancesBefore, month: month, token: ynabToken)
+            closeReview(installing: reading, showing: result)
         } else {
             self.review?.mayHaveBeenSent = true
             keepUnresolved(review, ynabIDsBefore: ynabIDsBefore)
             await clearSaverSides(late.saverSideIDs, planID: review.planID, with: client)
-            await resolveUnclearSend(of: review, interestAccountIDs: interestAccountIDs, with: client)
+            guard let reading = await resolveUnclearSend(
+                of: review,
+                interestAccountIDs: interestAccountIDs,
+                with: client
+            ) else { return }
+            let result = await readSendResult(of: review, since: balancesBefore, month: month, token: ynabToken)
+            closeReview(installing: reading, showing: result)
         }
     }
 
@@ -2374,12 +2402,13 @@ final class ReconcileViewModel {
         statusMessage = Self.saverSideNotClearedMessage
     }
 
-    /// Finds out what an unclear answer to the create meant.
+    /// Finds out what an unclear answer to the create meant. Returns what YNAB holds when
+    /// everything arrived; otherwise the review stays open and says what is known.
     private func resolveUnclearSend(
         of review: SendReview,
         interestAccountIDs: Set<String>,
         with client: YNABClient
-    ) async {
+    ) async -> YNABReading? {
         for attempt in 1...2 {
             if attempt > 1 { await pause(.seconds(3)) }
             guard let reading = await readYNABAgain(
@@ -2388,28 +2417,26 @@ final class ReconcileViewModel {
                 with: client
             ) else {
                 sendResultMessage = Self.maybeSentMessage
-                return
+                return nil
             }
             guard let arrived = logArrivals(
                 in: reading.entries,
                 planID: review.planID,
                 accountID: review.accountID
-            ) else { return }
+            ) else { return nil }
             await clearSaverSides(arrived.saverSideIDs, planID: review.planID, with: client)
             let arrivedCount = review.prepared.sourceIDs.count { arrived.upIDs.isSuperset(of: $0) }
-            if arrivedCount == review.prepared.sourceIDs.count {
-                closeReview(installing: reading)
-                return
-            }
+            if arrivedCount == review.prepared.sourceIDs.count { return reading }
             if arrivedCount > 0 {
                 install(reading, accountID: review.accountID)
                 var sent = review
                 sent.mayHaveBeenSent = true
                 replaceReview(sent)
-                return
+                return nil
             }
         }
         sendResultMessage = Self.notInYNABYetMessage
+        return nil
     }
 
     private func keepUnresolved(_ review: SendReview, ynabIDsBefore: Set<String>) {
@@ -2537,14 +2564,102 @@ final class ReconcileViewModel {
         }
     }
 
-    private func closeReview(installing reading: YNABReading?) {
+    /// The new results are installed straight away. With a `result`, the review stays open to show
+    /// it, and `dismissSendResult` does the rest.
+    private func closeReview(installing reading: YNABReading?, showing result: SendResult?) {
         selectedRowIDs.removeAll()
         if let reading, let review {
             install(reading, accountID: review.accountID)
         }
-        review = nil
         if statusMessage != Self.saverSideNotClearedMessage { statusMessage = nil }
+        if let result, review != nil {
+            sendResult = result
+            return
+        }
+        review = nil
         completedSendCount += 1
+    }
+
+    /// Ends the send once the card with its result has gone. Does nothing without one.
+    func dismissSendResult() {
+        guard sendResult != nil else { return }
+        sendResult = nil
+        review = nil
+        completedSendCount += 1
+    }
+
+    /// The categories in a review, each once and in its order, with what its entries add up to.
+    /// Ready to Assign isn't one: nothing is spent from it.
+    private func usedCategories(in review: SendReview) -> [(id: String, cents: Int)] {
+        var used: [(id: String, cents: Int)] = []
+        for transaction in review.prepared.request.transactions {
+            guard let id = transaction.categoryID, id != readyToAssign?.id else { continue }
+            let cents = transaction.amount / 10
+            if let index = used.firstIndex(where: { $0.id == id }) {
+                used[index].cents += cents
+            } else {
+                used.append((id, cents))
+            }
+        }
+        return used
+    }
+
+    /// The categories' amounts, for the reads around a send. One attempt and a few seconds at
+    /// most: the check must stay close to the create, and the person is waiting. Nil if it fails.
+    private nonisolated static func readCategoryBalances(
+        planID: String,
+        month: LocalDate,
+        token: String,
+        transport: any HTTPTransport
+    ) async -> [String: Int]? {
+        let client = YNABClient(
+            token: token,
+            httpClient: RetryingHTTPClient(transport: transport, maximumAttempts: 1)
+        )
+        return await withTaskGroup(of: [String: Int]?.self) { group in
+            group.addTask { try? await client.fetchCategoryBalances(planID: planID, month: month) }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(5))
+                return nil
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? nil
+        }
+    }
+
+    /// Reads what the categories have left once everything in the review has arrived. Nil when
+    /// there is nothing to show: no categories, or their amounts can't be read.
+    private func readSendResult(
+        of review: SendReview,
+        since before: [String: Int],
+        month: LocalDate,
+        token: String
+    ) async -> SendResult? {
+        let used = usedCategories(in: review)
+        guard !used.isEmpty,
+              var after = await Self.readCategoryBalances(
+                  planID: review.planID, month: month, token: token, transport: transport
+              ) else { return nil }
+        // YNAB can take a moment to count what it has just saved.
+        let moving = used.filter { $0.cents != 0 }
+        if !moving.isEmpty, moving.allSatisfy({ before[$0.id] != nil && after[$0.id] == before[$0.id] }) {
+            await pause(.seconds(3))
+            after = await Self.readCategoryBalances(
+                planID: review.planID, month: month, token: token, transport: transport
+            ) ?? after
+        }
+        categoryBalances = after
+        let categories = used.compactMap { category in
+            after[category.id].map {
+                CategoryChange(
+                    id: category.id,
+                    name: categoryName(for: category.id),
+                    cents: $0,
+                    previousCents: before[category.id]
+                )
+            }
+        }
+        return categories.isEmpty ? nil : SendResult(count: review.rows.count, categories: categories)
     }
 
     /// Reconciles the Up transactions in memory against what YNAB holds now. True when the
@@ -2715,12 +2830,14 @@ final class ReconcileViewModel {
         upAccounts: [UpAccountSummary] = [],
         ynabAccounts: [YNABAccountSummary] = [],
         history: [YNABTransaction]? = nil,
-        interest: SaverInterestReading = SaverInterestReading()
+        interest: SaverInterestReading = SaverInterestReading(),
+        categoryBalances: [String: Int] = [:]
     ) {
         upTransactions = up
         ynabTransactions = ynab
         interestReading = interest
         self.categories = categories
+        self.categoryBalances = categoryBalances
         self.payees = payees
         self.readyToAssign = readyToAssign
         self.upAccounts = upAccounts
@@ -2766,6 +2883,7 @@ final class ReconcileViewModel {
         upAccountID: String?,
         since: LocalDate,
         historySince: LocalDate,
+        month: LocalDate,
         timeZone: TimeZone,
         parameters: ReconciliationParameters,
         saverLinks: [String: SaverLink],
@@ -2804,6 +2922,9 @@ final class ReconcileViewModel {
             async let fetchedHistory = try? await YNABClient(token: ynabToken, httpClient: httpClient)
                 .fetchTransactions(planID: planID, accountID: accountID, since: historySince)
             async let fetchedCategories = ynabCall { try await ynabClient.fetchCategories(planID: planID) }
+            // Without these the category card only lacks its amounts.
+            async let fetchedCategoryBalances = try? await YNABClient(token: ynabToken, httpClient: httpClient)
+                .fetchCategoryBalances(planID: planID, month: month)
             async let fetchedPayees = ynabCall { try await ynabClient.fetchPayees(planID: planID) }
             async let fetchedUpAccounts = upClient.fetchAccounts()
             async let fetchedYNABAccounts = ynabCall { try await ynabClient.fetchAccounts(planID: planID) }
@@ -2818,6 +2939,7 @@ final class ReconcileViewModel {
             )
             let (upAccounts, ynabAccounts) = try await (fetchedUpAccounts, fetchedYNABAccounts)
             let history = await fetchedHistory ?? ynab
+            let categoryBalances = await fetchedCategoryBalances ?? [:]
             // The links depend on which YNAB accounts are open now.
             var parameters = parameters
             let directory = SaverDirectory(
@@ -2860,6 +2982,7 @@ final class ReconcileViewModel {
                 ynab: ynab,
                 history: history,
                 categories: categories,
+                categoryBalances: categoryBalances,
                 payees: payeeNames,
                 upAccounts: upAccounts,
                 ynabAccounts: ynabAccounts,

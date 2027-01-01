@@ -264,6 +264,7 @@ struct CategoryPickerView: View {
     let model: ReconcileViewModel
     let row: ActionRow
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var searchText = ""
     @State private var visibleGroups: [YNABCategoryGroup]
 
@@ -316,15 +317,20 @@ struct CategoryPickerView: View {
                     }
                 }
                 let suggestions = searchText.isEmpty ? model.suggestedCategories(for: row) : []
+                // "Left to spend" is said once, over the first amounts.
+                let isSaidOverSuggestions = hasAmounts(suggestions)
+                let groupSayingIt = isSaidOverSuggestions ? nil : visibleGroups.first { hasAmounts($0.categories) }?.id
                 if !suggestions.isEmpty {
                     Section {
                         ForEach(suggestions, id: \.id) { category in
                             categoryButton(category, isSuggestion: true)
                         }
                     } header: {
-                        Text("Suggested")
-                            .foregroundStyle(AppTheme.standout)
-                            .accessibilityAddTraits(.isHeader)
+                        CategorySectionHeader(
+                            title: "Suggested",
+                            titleStyle: AnyShapeStyle(AppTheme.standout),
+                            saysLeftToSpend: isSaidOverSuggestions
+                        )
                     }
                 }
                 ForEach(visibleGroups, id: \.id) { group in
@@ -333,8 +339,7 @@ struct CategoryPickerView: View {
                         categoryButton(category)
                     }
                 } header: {
-                    Text(group.name)
-                        .accessibilityAddTraits(.isHeader)
+                    CategorySectionHeader(title: group.name, saysLeftToSpend: group.id == groupSayingIt)
                 }
                 }
             }
@@ -366,19 +371,43 @@ struct CategoryPickerView: View {
         return category
     }
 
+    private func hasAmounts(_ categories: [YNABCategory]) -> Bool {
+        categories.contains { leftToSpend(in: $0) != nil }
+    }
+
+    /// What YNAB says the category has left. Nil for Ready to Assign, or when it isn't known.
+    private func leftToSpend(in category: YNABCategory) -> Money? {
+        guard category.id != model.readyToAssign?.id else { return nil }
+        return model.categoryBalances[category.id].map(Money.init(cents:))
+    }
+
     private func categoryButton(_ category: YNABCategory, isSuggestion: Bool = false) -> some View {
         let isSelected = model.selectedCategory(for: row)?.id == category.id
+        let left = leftToSpend(in: category)
+        let isLargeText = dynamicTypeSize.isAccessibilitySize
+        let layout = isLargeText
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
         return Button {
             model.setCategory(category, for: row)
             dismiss()
         } label: {
             HStack {
-                if isSuggestion {
-                    SuggestedCategoryLabel(name: category.name)
-                } else {
-                    Text(category.name)
+                layout {
+                    if isSuggestion {
+                        SuggestedCategoryLabel(name: category.name)
+                    } else {
+                        Text(category.name)
+                    }
+                    if !isLargeText { Spacer(minLength: 0) }
+                    if let left {
+                        Text(verbatim: left.dollars)
+                            .monospacedDigit()
+                            .foregroundStyle(left.leftToSpendStyle)
+                            .fixedSize(horizontal: !isLargeText, vertical: true)
+                    }
                 }
-                Spacer()
+                if isLargeText { Spacer(minLength: 0) }
                 if isSelected {
                     Image(systemName: "checkmark")
                         .accessibilityHidden(true)
@@ -386,7 +415,10 @@ struct CategoryPickerView: View {
             }
         }
         .foregroundStyle(.primary)
-        .accessibilityLabel(isSuggestion ? "Suggested category: \(category.name)" : category.name)
+        .accessibilityLabel(
+            (isSuggestion ? "Suggested category: " : "")
+                + [category.name, left?.spokenLeftToSpend].compactMap { $0 }.joined(separator: ", ")
+        )
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -399,6 +431,34 @@ struct CategoryPickerView: View {
             let matches = group.categories.filter { $0.name.localizedCaseInsensitiveContains(query) }
             guard !matches.isEmpty else { return nil }
             return YNABCategoryGroup(id: group.id, name: group.name, categories: matches)
+        }
+    }
+}
+
+/// A group's name and, over the first amounts of the card, what they are.
+private struct CategorySectionHeader: View {
+    let title: String
+    var titleStyle = AnyShapeStyle(.secondary)
+    let saysLeftToSpend: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let isLargeText = dynamicTypeSize.isAccessibilitySize
+        let layout = isLargeText
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        layout {
+            Text(title)
+                .foregroundStyle(titleStyle)
+                .accessibilityAddTraits(.isHeader)
+            if saysLeftToSpend {
+                if !isLargeText { Spacer(minLength: 0) }
+                Text("Left to spend")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    // Every row says it.
+                    .accessibilityHidden(true)
+            }
         }
     }
 }

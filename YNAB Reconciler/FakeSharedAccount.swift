@@ -26,7 +26,8 @@ extension ReconcileViewModel {
     /// of the same day, the second of which has the Up id that sorts first; Car and Face ID are as
     /// for `coveredPurchase`. With `sendUnclear` (`-FixtureSendUnclear`), YNAB saves the first send
     /// but answers 500. With `clearFails` (`-FixtureClearFails`), clearing the Saver side of a
-    /// transfer always answers 500. With `saverInterest`, the only rows are Greengrocer and the
+    /// transfer always answers 500. With `categoryAmountsFail` (`-FixtureCategoryAmountsFail`), what
+    /// each category has left can't be read. With `saverInterest`, the only rows are Greengrocer and the
     /// interest described there; Car and Face ID are as for `coveredPurchase`. Without it, the
     /// person has said no to Saver interest.
     static func sharedAccountLaunch(
@@ -36,6 +37,7 @@ extension ReconcileViewModel {
         twinPurchases: Bool = false,
         sendUnclear: Bool = false,
         clearFails: Bool = false,
+        categoryAmountsFail: Bool = false,
         saverInterest: FixtureInterest? = nil
     ) -> ReconcileViewModel {
         let suiteName = "FixtureSharedAccount"
@@ -56,7 +58,8 @@ extension ReconcileViewModel {
             interest: saverInterest,
             alreadyInYNAB: alreadyInYNAB,
             firstSendIsUnclear: sendUnclear,
-            clearFails: clearFails
+            clearFails: clearFails,
+            categoryAmountsFail: categoryAmountsFail
         )
         let model = ReconcileViewModel(
             defaults: defaults,
@@ -84,7 +87,11 @@ extension ReconcileViewModel {
         case nil: model.settings.saverInterest = false
         }
         if saverInterest == nil {
-            model.installSharedAccount(coveredPurchase: coveredPurchase, twinPurchases: twinPurchases)
+            model.installSharedAccount(
+                coveredPurchase: coveredPurchase,
+                twinPurchases: twinPurchases,
+                categoryBalances: categoryAmountsFail ? [:] : fakeCategoryBalances
+            )
         } else {
             model.installSharedAccount(
                 coveredPurchase: coveredPurchase,
@@ -149,6 +156,17 @@ extension ReconcileViewModel {
         ]
     }
 
+    /// What each made-up category has left, in cents, before anything is sent.
+    nonisolated fileprivate static let fakeCategoryBalances = [
+        "fake-groceries": 35_000,
+        "fake-eating-out": 6_250,
+        "fake-transport": 4_500,
+        "fake-holiday-trip": 120_000,
+        "fake-emergency": 150_000,
+        "fake-rent": 0,
+        "fake-power": -1_840
+    ]
+
     /// Installs the made-up rows, accounts and balances as if a refresh had fetched them. With
     /// `ynab`, YNAB's side is what that fake holds now, including what was sent to it.
     fileprivate func installSharedAccount(
@@ -170,7 +188,8 @@ extension ReconcileViewModel {
             saverInterest: saverInterest,
             entries: ynab.entries(in: "fixture-account"),
             ynabAccounts: ynab.accounts,
-            interest: reading
+            interest: reading,
+            categoryBalances: ynab.categoryAmountsFail ? [:] : ynab.categoryBalances
         )
     }
 
@@ -193,7 +212,8 @@ extension ReconcileViewModel {
         saverInterest: FixtureInterest? = nil,
         entries: [YNABTransaction] = [],
         ynabAccounts: [YNABAccountSummary]? = nil,
-        interest: SaverInterestReading = SaverInterestReading()
+        interest: SaverInterestReading = SaverInterestReading(),
+        categoryBalances: [String: Int] = fakeCategoryBalances
     ) {
         let rows: [(id: String, description: String, cents: Int, time: String, other: String?)] = saverInterest != nil ? [
             ("fake-greengrocer", "Greengrocer", -8_420, "2027-01-04T12:00:00", nil)
@@ -266,7 +286,8 @@ extension ReconcileViewModel {
             ynabAccounts: ynabAccounts,
             history: try! JSONDecoder().decode(YNABResponse.self, from: Data(historyJSON.utf8))
                 .normalizedTransactions().values,
-            interest: interest
+            interest: interest,
+            categoryBalances: categoryBalances
         )
     }
 }
@@ -302,6 +323,12 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
         var category_name: String?
     }
 
+    private struct CategoryJSON: Encodable {
+        let id: String
+        let balance: Int
+        let deleted = false
+    }
+
     private struct CreatedJSON: Encodable {
         let transaction_ids: [String]
         let transactions: [EntryJSON]
@@ -323,17 +350,23 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
     private var saverSides: [String: String] = [:]
     private var nextSendIsUnclear: Bool
     private let clearFails: Bool
+    let categoryAmountsFail: Bool
+    /// Entries the categories' opening amounts already count.
+    private let countedIDs: Set<String>
 
     init(
         accounts: [YNABAccountSummary],
         interest: FixtureInterest?,
         alreadyInYNAB: Bool,
         firstSendIsUnclear: Bool,
-        clearFails: Bool
+        clearFails: Bool,
+        categoryAmountsFail: Bool
     ) {
         openingAccounts = accounts
         nextSendIsUnclear = firstSendIsUnclear
         self.clearFails = clearFails
+        self.categoryAmountsFail = categoryAmountsFail
+        countedIDs = ["fake-old-interest", "fake-home-interest", "fake-rainy-typo"]
         saved = alreadyInYNAB ? [EntryJSON(
             id: "fake-ynab-greengrocer",
             date: "2027-01-04",
@@ -382,6 +415,15 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
         }
     }
 
+    /// What each category has left with everything entered since.
+    var categoryBalances: [String: Int] {
+        let entered = lock.withLock { saved }.filter { !countedIDs.contains($0.id) }
+        return entered.reduce(into: ReconcileViewModel.fakeCategoryBalances) { balances, entry in
+            guard let id = entry.category_id, let balance = balances[id] else { return }
+            balances[id] = balance + entry.amount / 10
+        }
+    }
+
     func entries(in accountID: String) -> [YNABTransaction] {
         guard let data = try? entriesBody(accountID: accountID),
               let response = try? JSONDecoder().decode(YNABResponse.self, from: data) else { return [] }
@@ -407,6 +449,11 @@ nonisolated private final class FakeSharedAccountYNAB: HTTPTransport, @unchecked
             let sent = try JSONDecoder().decode(ClearJSON.self, from: request.httpBody ?? Data())
             status = clearFails ? 500 : markSaverSides(sent.transactions) ? 200 : 400
             body = Data("{}".utf8)
+        } else if let url = request.url, url.deletingLastPathComponent().lastPathComponent == "months" {
+            status = categoryAmountsFail ? 500 : 200
+            body = try JSONEncoder().encode(["data": ["month": ["categories": categoryBalances.map {
+                CategoryJSON(id: $0.key, balance: $0.value * 10)
+            }]]])
         } else if let url = request.url, url.lastPathComponent == "transactions" {
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             body = try entriesBody(

@@ -66,6 +66,7 @@ YNAB Reconciler/ (app, SwiftUI)
   SaverInterestRows, SaverInterestView   interest to enter; each Saver's category
   SaverBalances       each Saver's balance in Up beside its YNAB account
   ReviewSheet         confirm before sending (Face ID / passcode)
+  SendResult          what the review card shows once everything has arrived
   SetupView           guided setup: Up token, YNAB sign-in, plan and accounts
   SettingsView        start date and Shared account; opens the next three
   AccountSettingsView, AdvancedSettingsView, AboutView
@@ -87,6 +88,7 @@ tests. Keep it free of everything else so those tests stay fast and total.
    are renewed through the relay.
 2. A refresh fetches Up (paginated) and YNAB concurrently, plus categories,
    payees, both account lists and a year of the account's entries for suggestions, and caches the last successful responses to disk.
+   It also reads what each category has left this month, which is never cached and never fails the refresh.
 3. `Reconciler` turns the two arrays into a `Reconciliation` value — pure, and
    fast enough to re-run whenever the user changes a shortlist pick.
 4. The UI renders the four action groups from that value.
@@ -146,6 +148,14 @@ the Saver's YNAB account; that of an entry matched to its interest; the only
 category the Saver covers; the one category named like the Saver. When two Savers
 share a YNAB account, only the name counts. Ready to Assign is never suggested
 but can be chosen.
+
+## What each category has left
+
+The category card shows YNAB's own amount beside each category
+(`categoryBalances`, in memory only). It is for the month of today's date on the
+phone, whatever the start date, and doesn't subtract entries that haven't been
+sent. Ready to Assign shows none. If the amounts can't be read, the card has none
+and says nothing.
 
 ## The picker on a phone
 
@@ -208,6 +218,17 @@ uncleared.
 **Saver interest** goes in the same request as the other entries, after them,
 each payment in its Saver's own YNAB account. In the review it counts under the
 Savers, never under the everyday account.
+
+**What the categories have left after a send.** When everything in the review has
+arrived, the card stays open and shows each category it used: the amount now and
+what it was. "Was" is read at the check just before the create, at the same time
+as the entries, or comes from the last refresh if that read fails. If no amount
+has changed, the app reads once more after 3 seconds. Each of these reads is tried
+once and given up after 5 seconds, so that the create stays close to its check.
+They can't stop, repeat or fail a send; without them the review closes straight
+away. The new results are installed behind the card, and the send ends
+(`completedSendCount`) when the card has gone. Without a category other than Ready
+to Assign, nothing is read.
 
 ### Duplicate protection
 

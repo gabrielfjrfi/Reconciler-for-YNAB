@@ -230,7 +230,7 @@ struct ReconcileView: View {
                 guard newValue != nil, model.hasNoDiscrepancies else { return }
                 celebrationID = UUID()
             }
-            .sheet(item: $model.review) { review in
+            .sheet(item: $model.review, onDismiss: model.dismissSendResult) { review in
                 ReviewSheet(model: model, review: review)
             }
         }

@@ -35,6 +35,7 @@ struct ContentView: View {
                 twinPurchases: arguments.contains("-FixtureTwinPurchases"),
                 sendUnclear: arguments.contains("-FixtureSendUnclear"),
                 clearFails: arguments.contains("-FixtureClearFails"),
+                categoryAmountsFail: arguments.contains("-FixtureCategoryAmountsFail"),
                 saverInterest: arguments.contains("-FixtureInterestQuestion") ? .question
                     : !arguments.contains("-FixtureSaverInterest") ? nil
                     : arguments.contains("-FixtureInterestProblems") ? .problems : .rows

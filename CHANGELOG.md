@@ -10,6 +10,9 @@ release, the section is renamed to the version and becomes the App Store
   green, yellow when the target needs more, grey at zero and red when overspent.
   After sending, the review card stays up with the new amounts and a bar for how
   much is left of what was there. [035, 036]
+- After sending, the card shows each amount move: a gray chip with what was sent
+  comes out of the amount and flies off while the amount and its bar go down.
+  Money coming in slides into the amount, which goes up. [037]
 - The category card, the review and Set up close with an X. [036b]
 - Interest that Up pays into your Savers can be entered in YNAB: one "Saver
   interest" row, each amount in the Saver's own account and category. Interest

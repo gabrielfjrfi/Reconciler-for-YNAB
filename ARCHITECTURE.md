@@ -68,6 +68,7 @@ YNAB Reconciler/ (app, SwiftUI)
   ReviewSheet         confirm before sending (Face ID / passcode)
   AmountChip          what a category has left, in YNAB's colours
   SendResult          what the review card shows once everything has arrived
+  SentAmountMotion    how the amounts on that card move, as values
   SetupView           guided setup: Up token, YNAB sign-in, plan and accounts
   SettingsView        start date and Shared account; opens the next three
   AccountSettingsView, AdvancedSettingsView, AboutView
@@ -225,8 +226,10 @@ Savers, never under the everyday account.
 
 **What the categories have left after a send.** When everything in the review has
 arrived, the card stays open and shows each category it used: the amount now,
-as a chip, and a bar with how much of what it had is still there. VoiceOver also says
-what it was. That amount is read at the check just before the create, at the same time
+as a chip, and a bar with how much of what it had is still there (after money came in,
+the bar fills up from what it had). The card starts at the amount before: a gray chip
+shows what changed, then the amount and bar move to the new one (`SentAmountMotion`).
+Reduce Motion shows the new amounts at once. VoiceOver also says what it was. That amount is read at the check just before the create, at the same time
 as the entries, or comes from the last refresh if that read fails. If no amount
 has changed (targets don't count), the app reads once more after 3 seconds. Each
 of these reads is tried once and given up after 5 seconds, so that the create stays close to its check.

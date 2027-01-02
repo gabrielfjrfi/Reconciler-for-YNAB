@@ -50,22 +50,22 @@ extension YNABCategoryBalance {
 /// What a category has left, on the colour YNAB gives it. VoiceOver text is the row's.
 struct AmountChip: View {
     let balance: YNABCategoryBalance
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let isLargeText = dynamicTypeSize.isAccessibilitySize
-        label
-            .font(.callout.weight(.medium))
-            .monospacedDigit()
-            .foregroundStyle(balance.state.text)
-            .lineLimit(1)
-            // Only the longest amounts at the largest sizes need it.
-            .minimumScaleFactor(isLargeText ? 0.5 : 1)
-            .fixedSize(horizontal: !isLargeText, vertical: false)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 2)
+        AmountChipLabel(balance: balance)
             .background(balance.state.background, in: Capsule())
+    }
+}
+
+/// The chip without its colour behind it.
+struct AmountChipLabel: View {
+    let balance: YNABCategoryBalance
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+
+    var body: some View {
+        label
+            .foregroundStyle(balance.state.text)
+            .amountChipText()
     }
 
     private var label: Text {
@@ -73,6 +73,30 @@ struct AmountChip: View {
         guard differentiateWithoutColor, balance.state == .underfunded else { return Text(verbatim: amount) }
         // In the text, so that both shrink together.
         return Text("\(Image(systemName: "exclamationmark.circle.fill")) \(amount)")
+    }
+}
+
+private struct AmountChipTextModifier: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        let isLargeText = dynamicTypeSize.isAccessibilitySize
+        content
+            .font(.callout.weight(.medium))
+            .monospacedDigit()
+            .lineLimit(1)
+            // Only the longest amounts at the largest sizes need it.
+            .minimumScaleFactor(isLargeText ? 0.5 : 1)
+            .fixedSize(horizontal: !isLargeText, vertical: false)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 2)
+    }
+}
+
+extension View {
+    /// The size of every amount chip, without its colours.
+    func amountChipText() -> some View {
+        modifier(AmountChipTextModifier())
     }
 }
 

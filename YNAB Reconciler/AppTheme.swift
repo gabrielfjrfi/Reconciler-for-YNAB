@@ -17,6 +17,8 @@ enum AppTheme {
     static let emptyText = Color(red: 0x9B / 255, green: 0x9C / 255, blue: 0xAA / 255)
     static let funded = Color(red: 0x77 / 255, green: 0xBA / 255, blue: 0x21 / 255)
     static let fundedText = Color(red: 0x1D / 255, green: 0x30 / 255, blue: 0x0D / 255)
+    /// What a send changed, on `empty`.
+    static let changeText = Color(red: 0xE4 / 255, green: 0xE5 / 255, blue: 0xEE / 255)
 }
 
 struct AppGradientBackground: View {

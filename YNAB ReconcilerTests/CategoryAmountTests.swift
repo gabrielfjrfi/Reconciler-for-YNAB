@@ -386,19 +386,37 @@ struct CategoryAmountTests {
     }
 
     @Test func theBarIsWhatIsLeftOfWhatThereWas() {
-        func share(_ cents: Int, _ previous: Int?) -> Double? {
+        /// At the end, or while the row shows another amount.
+        func share(_ cents: Int, _ previous: Int?, showing shown: Int? = nil) -> Double? {
             CategoryChange(
                 id: "a", name: "A", balance: YNABCategoryBalance(cents: cents, isUnderfunded: false), previousCents: previous
-            ).remainingShare
+            ).barShare(showing: shown ?? cents)
         }
         #expect(share(7_500, 10_000) == 0.75)
+        #expect(share(7_500, 10_000, showing: 10_000) == 1)
         #expect(share(10_000, 10_000) == 1)
         #expect(share(0, 10_000) == 0)
         #expect(share(-1_200, 4_500) == 0)
-        #expect(share(12_000, 10_000) == nil)
+        // Money in starts at its old share and fills the bar.
+        #expect(share(12_000, 10_000) == 1)
+        #expect(share(12_000, 10_000, showing: 10_000) == 10.0 / 12)
+        #expect(share(5_000, -500, showing: -500) == 0)
+        #expect(share(5_000, -500) == 1)
         #expect(share(5_000, nil) == nil)
         #expect(share(-500, 0) == nil)
         #expect(share(-900, -500) == nil)
+    }
+
+    @Test func theGrayChipHasWhatChanged() {
+        func change(_ cents: Int, _ previous: Int?) -> Int? {
+            CategoryChange(
+                id: "a", name: "A", balance: YNABCategoryBalance(cents: cents, isUnderfunded: false), previousCents: previous
+            ).changeCents
+        }
+        #expect(change(26_580, 35_000) == -8_420)
+        #expect(change(165_000, -15_000) == 180_000)
+        #expect(change(4_500, 4_500) == nil)
+        #expect(change(4_500, nil) == nil)
     }
 
     @Test func theLinesSayWhatIsLeftAndWhatItWas() {
